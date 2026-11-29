@@ -256,7 +256,7 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
                              "folder": lease?.url.lastPathComponent ?? UserDefaults.standard.string(forKey: folderNameKey) ?? "",
                              "links": permitted ? loadLinks() : [:]])
         case "versionCapabilities":
-            reply(id, data: ["format":1,"maxBytes":maxVersionBytes,"maxVersions":maxVersionsPerDeviceDeck,"retention":"local-backup-v1"])
+            reply(id, data: ["format":1,"maxBytes":maxVersionBytes,"maxVersions":maxVersionsPerDeviceDeck,"retention":"local-backup-v1","activeSession":true,"deviceName":UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"])
         case "versionCatalog":
             guard let key = obj["key"] as? String, let checkpoint = obj["checkpoint"] as? String else {
                 reply(id, error: "Missing checkpoint identity"); return
@@ -733,7 +733,7 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
         let keyPattern = "^deck-[a-f0-9]{16}$"
         let eventPattern = "^device-[a-f0-9]{32}-[0-9]{10}\\.json$"
         guard key.range(of: keyPattern, options: .regularExpression) != nil,
-              (name == "manifest.json" || name.range(of: eventPattern, options: .regularExpression) != nil) else {
+              (name == "manifest.json" || name.range(of: eventPattern, options: .regularExpression) != nil || name.range(of: "^session-device-[a-f0-9]{32}\\.json$", options: .regularExpression) != nil) else {
             throw NativeError("Invalid AnkiSync journal key or record name")
         }
         return key + "/" + name
@@ -788,6 +788,16 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
             let dir = dest.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let digest = hash(request.bytes)
+            let isSession = request.name.range(of: "^session-device-[a-f0-9]{32}\\.json$", options: .regularExpression) != nil
+            if isSession {
+                guard request.bytes.count <= 32768,
+                      let record = try JSONSerialization.jsonObject(with: request.bytes) as? [String: Any],
+                      record["format"] as? String == "AnkiSyncActiveSession", record["version"] as? Int == 1,
+                      record["key"] as? String == request.key,
+                      let dev = record["device"] as? String, request.name == "session-" + dev + ".json" else {
+                    throw NativeError("Invalid active-session record")
+                }
+            }
             // Immutable create-only: another device cannot accidentally overwrite a record.
             // The temp file is written completely before its final filename becomes visible.
             var coordinateError: NSError?
@@ -796,6 +806,11 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
                 error: &coordinateError) { targetDir in
                 let target = targetDir.appendingPathComponent(request.name)
                 do {
+                    // Only advisory session metadata may be replaced. Journal records remain immutable.
+                    if isSession {
+                        try request.bytes.write(to: target, options: .atomic)
+                        return
+                    }
                     if FileManager.default.fileExists(atPath: target.path) {
                         let old = try Data(contentsOf: target)
                         if self.hash(old) != digest { throw NativeError("Journal record already exists with different bytes. Sync stopped.") }

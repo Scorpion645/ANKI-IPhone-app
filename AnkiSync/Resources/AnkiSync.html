@@ -2,7 +2,7 @@
 <!-- AnkiSync v3: compact iCloud-journal dashboard and iPhone screen-fit update. -->
 <html lang="en">
 <head>
-<meta name="ankisync-ui-revision" content="15">
+<meta name="ankisync-ui-revision" content="17">
 <script>window.AnkiIndependentMode=()=>window.AnkiPCBridge?.originalNamedMode!==true;</script>
 <script id="ankisync-ios-native-file-bridge">
 /* Native-only extension. It does not modify card formatting or review logic. */
@@ -1946,13 +1946,15 @@ body.anki-floating-card-save-ready .anki-toolbar-save { display: none !important
 .anki-sync-display {display:inline-flex; align-items:center; gap:5px; font-size:12px !important; font-weight:700 !important; line-height:1.4; white-space:normal;}
 .anki-sync-ok {color:#05ff78 !important;}
 .anki-sync-bad {color:#ff5863 !important;}
-.anki-sync-checking,.anki-sync-waiting {color:#ffdd73 !important;}
+.anki-sync-checking {color:#60a5fa !important;}
+.anki-sync-waiting {color:#ffdd73 !important;}
 .anki-sync-off {color:#94a3b8 !important;}
 .anki-sync-display::before {content:'●'; font-size:10px; line-height:1;}
 .anki-sync-technical {overflow-wrap:anywhere; line-height:1.4;}
 body.light-mode .anki-sync-ok {color:#047857 !important;}
 body.light-mode .anki-sync-bad {color:#b91c1c !important;}
-body.light-mode .anki-sync-checking,body.light-mode .anki-sync-waiting {color:#92400e !important;}
+body.light-mode .anki-sync-checking {color:#1d4ed8 !important;}
+body.light-mode .anki-sync-waiting {color:#92400e !important;}
 body.light-mode .anki-sync-off {color:#475569 !important;}
 .anki-deck-tile .anki-combined-sync-summary {display:flex;align-items:center;gap:6px;min-height:30px;flex-wrap:wrap;}
 .anki-deck-tile .anki-combined-sync-summary .anki-sync-display {margin-left:auto;}
@@ -2345,6 +2347,7 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
             <!-- Navigation immediately beneath the card; ratings follow it. -->
             <div id="ankiViewNavigation" class="flex justify-between items-center pt-2">
               <button type="button" onclick="prevCard()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition flex items-center space-x-1.5"><i class="fa-solid fa-chevron-left"></i><span>Previous</span></button>
+              <div id="ankiCardZoomControls" role="group" aria-label="Card zoom"><button type="button" data-card-zoom="out" aria-label="Zoom card out" title="Zoom card out">−</button><button type="button" data-card-zoom="reset" aria-label="Reset card zoom" title="Reset to 100%">100%</button><button type="button" data-card-zoom="in" aria-label="Zoom card in" title="Zoom card in">+</button></div>
               <button type="button" onclick="nextCard()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition flex items-center space-x-1.5"><span>Next</span><i class="fa-solid fa-chevron-right"></i></button>
             </div>
 
@@ -6714,6 +6717,7 @@ const content = await zip.generateAsync({ type: "blob" });
     });
 
     function switchTab(tabId) {
+      if(tabId!=='study')window.AnkiSyncJournal?.sessionClose?.();
       if (tabId !== 'study') ankiStopDueReviewTimer();
       document.querySelectorAll('.tab-view').forEach(el => el.classList.add('hidden'));
       document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -7436,6 +7440,7 @@ function startStudy(deckId, practiceAll = false) {
       fullDeckPracticeMode = !!practiceAll;
       const deck = appState.decks[deckId];
       if (!deck) return;
+      window.AnkiSyncJournal?.sessionOpen?.(deckId);
 
       appState.activeStudyDeckId = deckId;
       const currentSearch = document.getElementById('currentDeckCardSearch');
@@ -8673,6 +8678,7 @@ function openAddCardModal() {
       if (!card) return;
       const rendered = renderInlineBackCloze(combinedBackClozeHtml(card), backClozeRevealCount);
       document.getElementById('backContent').innerHTML = wrapImagesWithControls(rendered, 'back', backClozeRevealCount, getClozeNumbers(combinedBackClozeHtml(card)));
+      if(typeof ankiApplyCardZoom==='function')ankiApplyCardZoom();
     }
 
     function revealNextBackCloze() {
@@ -8699,6 +8705,7 @@ function openAddCardModal() {
       front.innerHTML = wrapImagesWithControls(
         renderInlineBackCloze(card.front || '', clozeRevealCount), 'front', clozeRevealCount, getClozeNumbers(card.front || '')
       );
+      if(typeof ankiApplyCardZoom==='function')ankiApplyCardZoom();
     }
 
     function revealNextCloze() {
@@ -12696,6 +12703,66 @@ function copyPresentation(id){
   return v;
 }
 // Display only. Never authorizes, initiates, or changes a sync operation.
+// Active Session coordination is advisory only. Immutable card journals remain authoritative.
+const SESSION_FORMAT='AnkiSyncActiveSession', sessionPattern=/^session-(device-[a-f0-9]{32})\.json$/;
+const sessions=new Map(),sessionArchiveDue=new Set();let sessionActive=null,sessionBusy=false,sessionTimer=null,sessionCap=null,sessionNativeName="iPad/iPhone";
+const sessionDeviceOK=x=>/^device-[a-f0-9]{32}$/.test(x||'');
+const sessionName=()=>root.AnkiNative?.available?sessionNativeName:root.AnkiPCBridge?.platform||'another device';
+function sessionStorageKey(id){return 'AnkiSync-Session-v1:'+appState.decks[id]?.ankiJournal?.key;}
+function sessionState(id){
+  let s=sessions.get(id);const key=sessionStorageKey(id);if(s&&s.key===key)return s;
+  let saved={};try{saved=JSON.parse(localStorage.getItem(sessionStorageKey(id))||'{}');}catch(_){}
+  s={key,request:saved.request||null,acks:saved.acks||{},requested:new Set(),peers:[],open:false,next:0,lastWrite:0,lastSignature:'',error:false,dismissed:false};sessions.set(id,s);return s;
+}
+function sessionPersist(id,s){try{localStorage.setItem(sessionStorageKey(id),JSON.stringify({request:s.request,acks:s.acks}));}catch(_){} }
+function sessionValid(r,key,dev){return !!(r&&r.format===SESSION_FORMAT&&r.version===1&&r.key===key&&r.device===dev&&sessionDeviceOK(dev)&&typeof r.name==='string'&&r.name.length<=64&&typeof r.active==='boolean'&&typeof r.pending==='boolean'&&Number.isFinite(r.at)&&validVector(r.seen)&&(!r.request||(typeof r.request.id==='string'&&/^[a-f0-9]{32}$/.test(r.request.id)&&Array.isArray(r.request.targets)&&r.request.targets.length<=32&&r.request.targets.every(sessionDeviceOK)))&&r.acks&&typeof r.acks==='object'&&!Array.isArray(r.acks));}
+const sessionCovers=(seen,need)=>validVector(seen)&&validVector(need)&&Object.entries(need).every(([dev,n])=>(seen[dev]||0)>=n);
+function sessionPending(id){const d=appState.decks[id],st=d?.ankiJournal;return !st||!!(st.conflict||st.pendingEvent||d.ankiPendingFileRename||diff(st.shadow,current(id)).length);}
+function sessionID(){const a=new Uint8Array(16);root.crypto.getRandomValues(a);return Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');}
+async function sessionSupported(){if(!root.AnkiIndependentMode())return false;if(root.AnkiPCBridge?.available)return root.AnkiPCBridge.activeSession===true;if(root.AnkiNative?.available){if(sessionCap===null){try{const caps=await root.AnkiNative.versionCapabilities();sessionCap=caps.activeSession===true;sessionNativeName=caps.deviceName||sessionNativeName;}catch(_){return false;}}return sessionCap;}return false;}
+function sessionFlush(id){if(enabled(id)&&!appState.decks[id]?.ankiJournal?.conflict){lastCleanChecks.delete(id);void sync(id);}}
+function sessionOpen(id){id=String(id);if(sessionActive===id)return;if(sessionActive)sessionClose();sessionActive=id;if(!enabled(id))return;const s=sessionState(id);s.open=true;s.requested.clear();s.dismissed=false;s.next=0;sessionFlush(id);void sessionTick();}
+function sessionClose(){const id=sessionActive;sessionActive=null;if(!id||!enabled(id))return;const s=sessionState(id);s.next=0;s.lastSignature='';sessionFlush(id);void sessionTick();sessionBanner();}
+function sessionNotice(id){const s=sessions.get(id),st=appState.decks[id]?.ankiJournal;if(!s||!st)return null;
+  if(s.error&&sessionActive===id&&!s.request)return {text:'Device check unavailable',reason:'Studying the saved copy; other devices may have newer changes.',level:'waiting'};
+  const targets=s.request?.targets||[];
+  const wait=s.peers.filter(p=>targets.includes(p.device)&&!(p.acks?.[st.device]?.id===s.request.id&&sessionCovers(st.seen,p.acks[st.device].seen)));
+  const missing=targets.filter(d=>!s.peers.some(p=>p.device===d));
+  if(wait.length||missing.length){const p=wait[0],old=missing.length||wait.some(x=>Date.now()-x.at>30000)||Date.now()-(s.request.started||0)>20000;
+    return {text:old?'Newer changes may be unavailable':'Retrieving latest changes…',reason:old?'Using the latest available copy. Pending work may arrive later.':'Requesting saved changes from '+(p?.name||'another device')+'. You can study now.',level:old?'waiting':'checking'};}
+  return null;
+}
+function sessionBanner(){const id=sessionActive;let el=document.getElementById('ankiSessionBanner');if(!id||!enabled(id)||document.getElementById('view-study')?.classList.contains('hidden')){el?.remove();return;}const s=sessionState(id),n=sessionNotice(id);if(!n||s.dismissed){el?.remove();return;}
+  if(!el){el=document.createElement('div');el.id='ankiSessionBanner';el.className='rounded-lg border border-slate-600 bg-slate-800 p-2 mb-2 text-sm';el.setAttribute('role','status');const text=document.createElement('span');text.dataset.sessionText='1';const controls=document.createElement('div');controls.className='flex gap-2 mt-1';for(const [label,cb] of [['Continue studying',()=>{s.dismissed=true;el.remove();}],['Check again',()=>{s.next=0;s.dismissed=false;sessionFlush(id);void sessionTick();}]]){const b=document.createElement('button');b.type='button';b.className='rounded bg-slate-700 px-2 py-1 text-xs';b.textContent=label;b.onclick=cb;controls.append(b);}el.append(text,controls);document.getElementById('view-study')?.prepend(el);}
+  const text=el.querySelector('[data-session-text]');const msg=n.text+' — '+n.reason;if(text.textContent!==msg)text.textContent=msg;
+}
+async function sessionCheck(id){const d=appState.decks[id],st=d?.ankiJournal;if(!st?.enabled)return;const s=sessionState(id),now=Date.now();if(now<s.next)return;s.next=now+5000;
+  try{const t=checkAvailable(),dev=st.device,key=st.key;if(!sessionDeviceOK(dev)||!/^deck-[a-f0-9]{16}$/.test(key))return;
+    const names=(await t.list(key)).filter(n=>sessionPattern.test(n)).slice(0,64);const peers=[];let incomplete=false;
+    for(const name of names){const peer=sessionPattern.exec(name)[1];if(peer===dev)continue;try{const r=await readJSON(t,key,name);if(sessionValid(r,key,peer))peers.push(r);else incomplete=true;}catch(_){incomplete=true;}}
+    if(appState.decks[id]!==d||d.ankiJournal!==st||!enabled(id))return;s.peers=peers;s.error=incomplete;
+    // Only request if another device reports work not yet saved or received. A stale clean record is not proof of global currency.
+    if(s.open){s.open=false;for(const target of s.request?.targets||[])s.requested.add(target);}
+    // Also react to a newly delivered dirty peer while this deck is open.
+    if(sessionActive===id&&!s.request){const targets=peers.filter(p=>!s.requested.has(p.device)&&(p.pending||!sessionCovers(st.seen,p.seen))).map(p=>p.device);if(targets.length){s.request={id:sessionID(),targets,started:now};for(const dev of targets)s.requested.add(dev);s.dismissed=false;sessionPersist(id,s);}}
+    const incoming=peers.filter(p=>p.request?.targets.includes(dev)&&s.acks[p.device]?.id!==p.request.id);
+    if(incoming.length||s.request||sessionPending(id)){lastCleanChecks.delete(id);await sync(id);}
+    if(appState.decks[id]!==d||d.ankiJournal!==st||!enabled(id))return;
+    let pending=sessionPending(id),clean=!pending&&/^Up To Date/.test(label(id));
+    if(clean&&incoming.length){for(const p of incoming)s.acks[p.device]={id:p.request.id,seen:clone(st.seen)};for(const peer of Object.keys(s.acks))if(!peers.some(p=>p.device===peer))delete s.acks[peer];sessionPersist(id,s);sessionArchiveDue.add(id);}
+    if(s.request&&s.request.targets.every(target=>{const p=peers.find(x=>x.device===target),ack=p?.acks?.[dev];return p&&ack?.id===s.request.id&&sessionCovers(st.seen,ack.seen);})){s.request=null;sessionPersist(id,s);sessionArchiveDue.add(id);}
+    // Keep only one small, replaceable advisory record per device/deck. No card data in this record.
+    const record={format:SESSION_FORMAT,version:1,key,device:dev,name:sessionName(),active:sessionActive===id&&document.visibilityState==='visible',pending,seen:clone(st.seen),request:s.request,acks:s.acks};
+    const signature=JSON.stringify(record);if(signature!==s.lastSignature||(record.active&&now-s.lastWrite>=20000)){
+      const text=JSON.stringify({...record,at:Date.now()});await t.write(key,'session-'+dev+'.json',text);s.lastSignature=signature;s.lastWrite=now;
+    }
+  }catch(e){s.error=true;console.warn('Session coordination retry:',e);}
+  finally{paintCombined(id);sessionBanner();}
+}
+async function sessionTick(){if(sessionBusy||!stateReady()||document.visibilityState!=='visible')return;sessionBusy=true;try{if(!await sessionSupported()){if(sessionActive&&enabled(sessionActive)){sessionState(sessionActive).error=true;sessionBanner();}return;}const ids=Object.keys(appState.decks).filter(enabled);if(sessionActive){const i=ids.indexOf(sessionActive);if(i>=0)ids.unshift(...ids.splice(i,1));}for(const id of ids)await sessionCheck(id);}finally{sessionBusy=false;}}
+function sessionReady(){if(sessionTimer)return;sessionTimer=setInterval(()=>void sessionTick(),5000);root.addEventListener('online',()=>void sessionTick());document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){if(sessionActive)sessionFlush(sessionActive);}else void sessionTick();});root.addEventListener('pagehide',()=>{if(sessionActive)sessionFlush(sessionActive);});void sessionTick();}
+function sessionPresentation(id,journal,archive,combined,reason,flags){const v=(level,text,reason)=>({...combined,level,text,reason});if(flags.conflict||/storage error|storage could not/i.test(reason))return v('bad','Action required',reason);if(flags.offline)return v('waiting','Offline', 'Working from the local copy. Changes upload when connected.');if(!flags.enabled)return v('waiting','Local copy',reason);if(journal.level==='bad'||(combined.level==='bad'&&journal.level!=='ok'))return v('bad','Action required',reason);const n=sessionNotice(id);if(n)return v(n.level,n.text,n.reason);if(journal.level!=='ok'||!flags.clean)return v('checking',/uploading|unsynced|local edits/i.test(journal.detail)?'Saving changes…':'Checking for changes…',reason);if(archive.level==='bad'||archive.level==='off')return v('waiting','Cards saved · backup needs attention',reason);if(archive.level!=='ok')return v('checking','Cards saved · backup pending','Latest journal checked here. Deck archive updates automatically.');return v('ok','Saved','Latest available changes and deck archive verified here.');}
+
 function combinedStatusView(journal,archive,flags){
   const detail=journal.detail+' · '+archive.text+' · '+archive.detail;
   const view=(level,text,reason)=>({level,text,detail:reason+' · '+detail});
@@ -12753,7 +12820,7 @@ function combinedPresentation(id){
   const journal=presentation(id),archive=copyPresentation(id);
   const flags={enabled:enabled(id),conflict:!!d?.ankiJournal?.conflict,clean:copyClean(id,d),offline:root.navigator?.onLine===false};
   const combined=combinedStatusView(journal,archive,flags);
-  return {...combined,reason:plainSyncReason(journal,archive,combined,versionLabel(id),{...flags,paused:!!d?.ankiJournalManualPauseV4&&!flags.enabled,versionPaused:!versionPilotEnabled(id)})};
+  return sessionPresentation(id,journal,archive,combined,plainSyncReason(journal,archive,combined,versionLabel(id),{...flags,paused:!!d?.ankiJournalManualPauseV4&&!flags.enabled,versionPaused:!versionPilotEnabled(id)}),flags);
 }
 function paintCombined(id){
   const el=document.getElementById('ankiCombinedSyncState-'+String(id));if(!el)return;
@@ -12844,7 +12911,7 @@ function tickCopy(){
 // are never automatically imported or replaced. A native retention bridge may
 // retire old versions from the active folder only after verified local backup.
 const versionStates=new Map();let versionJob=null,versionCapability=null,versionCapabilityBusy=false,versionCapabilityRetry=0,versionCursor=0;
-const VERSION_QUIET=90000,VERSION_RETRY=60000,VERSION_MIN_GAP=120000;
+const VERSION_QUIET=60000,VERSION_RETRY=60000,VERSION_MIN_GAP=60000;
 function versionPilotKey(id){const k=appState?.decks?.[id]?.ankiJournal?.key;return /^deck-[a-f0-9]{16}$/.test(k||'')?'AnkiSync-VersionPilot-v1:'+k:null;}
 function versionPilotEnabled(id){try{const k=versionPilotKey(id);return !!k&&localStorage.getItem(k)!=='0';}catch(_){return false;}}
 function versionLabel(id){if(!versionPilotEnabled(id))return 'Independent archive: paused';return versionStates.get(String(id))?.message||'Independent archive: waiting for journal';}
@@ -12970,7 +13037,7 @@ async function exportLatest(id){
       const a=document.createElement('a'),url=URL.createObjectURL(output);a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
       showToast('Verified latest .apkg download requested. Check Downloads.');
     }
-  }catch(e){const detail=String(e?.message||e);console.warn('Export Latest:',detail);if(!/cancel/i.test(detail))showToast(/readback|destination/i.test(detail)?'Export could not be verified. Check the chosen file.':/journal|changed|settled|incomplete/i.test(detail)?'Export stopped: changes are still syncing. Try again when green.':'Export stopped safely. Check the destination and available storage.',true);}
+  }catch(e){const detail=String(e?.message||e);console.warn('Export Latest:',detail);if(!/cancel/i.test(detail))showToast(/readback|destination/i.test(detail)?'Export could not be verified. Check the chosen file.':/journal|changed|settled|incomplete/i.test(detail)?'Export stopped: changes are still syncing. Try again after saving finishes.':'Export stopped safely. Check the destination and available storage.',true);}
   finally{versionJob=null;}
 }
 
@@ -13023,18 +13090,18 @@ async function publishVersion(id,v){
 function tickVersion(){
   const writer=versionWriter();if(!writer||!stateReady()||document.visibilityState!=='visible')return;
   if(!versionCapability&&!versionCapabilityBusy&&Date.now()>=versionCapabilityRetry){versionCapabilityBusy=true;versionCapabilityRetry=Date.now()+60000;writer.versionCapabilities().then(c=>{versionCapability=c?.format===1&&c.maxBytes===64*1024*1024&&c.maxVersions===5?c:null;}).catch(()=>{versionCapability=null;}).finally(()=>{versionCapabilityBusy=false;});return;}
-  if(!versionCapability||versionJob||copyJob||archiveBusy.size||recoveryJobs.size||document.getElementById('view-decks')?.classList.contains('hidden')||document.getElementById('studyEditMode')?.offsetParent||document.getElementById('quickAddModal')?.offsetParent)return;
+  if(!versionCapability||versionJob||copyJob||archiveBusy.size||recoveryJobs.size||document.getElementById('studyEditMode')?.offsetParent||document.getElementById('quickAddModal')?.offsetParent)return;
   const now=Date.now(),entries=Object.entries(appState.decks);for(let i=0;i<entries.length;i++){const index=(versionCursor+i)%entries.length,[id,deck]=entries[index];
     if(!versionPilotEnabled(id))continue;
     let v=versionStates.get(id);if(!v){v={sig:null,since:now,next:0,lastWrite:0};versionStates.set(id,v);}
     if(!copyClean(id,deck)||!deck.cards?.length||!versionSourceOK(deck)){v.sig=null;v.since=now;continue;}
     const sig=copySig(deck);if(v.sig!==sig){v.sig=sig;v.since=now;v.next=0;v.limit=false;versionReport(id,v,'Independent archive: waiting for stable checkpoint');}
-    if(v.savedSig===sig&&copyPresentation(id).level==='ok')continue;
+    if(v.savedSig===sig&&copyPresentation(id).level==='ok'){sessionArchiveDue.delete(id);continue;}
     if(v.limit||!versionAllowed(id,deck))continue;
-    const delay=Math.max(v.since+VERSION_QUIET,v.next,(v.lastWrite||0)+VERSION_MIN_GAP)-now;
+    const requested=sessionArchiveDue.has(id);const delay=Math.max(requested?0:v.since+VERSION_QUIET,v.next,requested?0:(v.lastWrite||0)+VERSION_MIN_GAP)-now;
     if(delay>0){versionReport(id,v,'Independent archive: next check in '+Math.ceil(delay/1000)+'s');continue;}
-    if(copyPresentation(id).level==='ok'){versionReport(id,v,'Independent archive: current archive verified; no extra version needed');v.next=now+30000;continue;}
-    versionCursor=(index+1)%entries.length;void publishVersion(id,v);break;
+    if(copyPresentation(id).level==='ok'){sessionArchiveDue.delete(id);versionReport(id,v,'Independent archive: current archive verified; no extra version needed');v.next=now+30000;continue;}
+    versionCursor=(index+1)%entries.length;sessionArchiveDue.delete(id);void publishVersion(id,v);break;
   }
 }
 function archiveLabel(id){if(root.AnkiIndependentMode())return 'Independent mode · original named archive not automatically changed';return archiveReports.get(String(id))||'Archive publisher: designated desktop';}
@@ -13366,6 +13433,7 @@ function paintCountdowns(){
 }
 
 function onReady(){
+  sessionReady();
   // Previous whole-.apkg autosync is disabled when the journal takes over.
   for(const [id,d] of Object.entries(appState.decks||{})){if(d.ankiAutoSync?.enabled)d.ankiAutoSync.enabled=false;if(root.AnkiNative?.available||root.AnkiPCBridge?.available)stopOldSync(id);}
   if(scanTimer)clearInterval(scanTimer);
@@ -13515,7 +13583,7 @@ async function reconnectVerifiedEcho(id){
 
 root.AnkiSyncJournal={enabled,activate,sync,dirty,label,level,presentation,combinedPresentation,countdownLabel,onReady,autoScan,inspect,reconnectVerifiedEcho,
   // pure helpers exposed for regression tests
-  portableIdentity,publishArchive,archiveLabel,archiveSummary,copyPresentation,verifyCopy,exportLatest,versionLabel,versionPilotEnabled,toggleVersionPilot,_test:{compareArchiveCopy,vectorRelation,keyFor,fingerprints,diff,apply,seenReady,deviceId,sourceName,replay,equivalentCards,migrateEcho,validateStarArchiveMetadata,readArchiveCards,verifyEmbeddedRecovery,recoverMissingManifest,ensureManifest,readManifest}};
+  portableIdentity,publishArchive,archiveLabel,archiveSummary,copyPresentation,verifyCopy,exportLatest,versionLabel,versionPilotEnabled,toggleVersionPilot,sessionOpen,sessionClose,_test:{compareArchiveCopy,vectorRelation,keyFor,fingerprints,diff,apply,seenReady,deviceId,sourceName,replay,equivalentCards,migrateEcho,validateStarArchiveMetadata,readArchiveCards,verifyEmbeddedRecovery,recoverMissingManifest,ensureManifest,readManifest}};
 })(window);
 
 </script>
@@ -13985,5 +14053,54 @@ function ankiOpenCardImageZoom(wrapper){
 }
 document.addEventListener('click',e=>{const img=e.target.closest?.('#frontContent img,#backContent img');if(!img||!img.closest('.image-wrapper')||e.target.closest('.image-actions'))return;e.preventDefault();e.stopImmediatePropagation();ankiOpenCardImageZoom(img.closest('.image-wrapper'));},true);
 </script>
+<style id="anki-whole-card-zoom-css">
+#ankiCardZoomControls{display:flex;align-items:center;justify-content:center;gap:3px;flex:none;}
+#ankiCardZoomControls button{font:600 12px/1.2 system-ui,sans-serif;color:#e2e8f0;background:#334155;border:1px solid #475569;border-radius:7px;min-height:32px;min-width:28px;padding:4px 6px;touch-action:manipulation;}
+#ankiCardZoomControls button:disabled{opacity:.4;}
+#ankiCardZoomControls [data-card-zoom="reset"]{min-width:45px;}
+body.light-mode #ankiCardZoomControls button{color:#0f172a;background:#e2e8f0;border-color:#cbd5e1;}
+#view-study #frontContent.anki-card-zoomed,#view-study #backContent.anki-card-zoomed{overflow-x:auto!important;overflow-y:auto!important;overscroll-behavior:contain;}
+#view-study #frontContent,#view-study #backContent{touch-action:pan-x pan-y;}
+.anki-card-zoom-content{display:block;box-sizing:border-box;max-width:none!important;flex:none;}
+@media(max-width:400px){#ankiViewNavigation>button{padding-left:6px!important;padding-right:6px!important;}#ankiCardZoomControls{gap:2px;}#ankiCardZoomControls button{padding:3px 4px;min-width:26px;}}
+</style>
+<script id="anki-whole-card-zoom-script">
+/* Presentation only. No stored card markup, review data, journals or archive changes. */
+let ankiCardZoomFactor=1;
+let ankiCardZoomPinch=null,ankiCardZoomSuppressClickUntil=0;
+const ankiCardZoomBounds=v=>Math.max(.5,Math.min(3,Math.round(v*100)/100));
+function ankiCardZoomTargets(){return ['frontContent','backContent'].map(id=>document.getElementById(id)).filter(Boolean);}
+function ankiApplyCardZoom(){
+ for(const el of ankiCardZoomTargets()){
+  let inner=el.firstElementChild;
+  if(!inner?.classList.contains('anki-card-zoom-content'))inner=null;
+  if(ankiCardZoomFactor===1){if(inner){while(inner.firstChild)el.insertBefore(inner.firstChild,inner);inner.remove();}el.classList.remove('anki-card-zoomed');el.scrollLeft=0;continue;}
+  if(!inner){inner=document.createElement('div');inner.className='anki-card-zoom-content';while(el.firstChild)inner.appendChild(el.firstChild);el.appendChild(inner);}
+  // Fixed unscaled width enlarges images as well as text. The existing card scrolls.
+  const cs=getComputedStyle(el),w=el.clientWidth-parseFloat(cs.paddingLeft||0)-parseFloat(cs.paddingRight||0);
+  if(w>0)inner.style.width=w+'px';
+  inner.style.zoom=String(ankiCardZoomFactor);el.classList.add('anki-card-zoomed');
+ }
+ const bar=document.getElementById('ankiCardZoomControls');if(bar){bar.querySelector('[data-card-zoom="reset"]').textContent=Math.round(ankiCardZoomFactor*100)+'%';bar.querySelector('[data-card-zoom="out"]').disabled=ankiCardZoomFactor<=.5;bar.querySelector('[data-card-zoom="in"]').disabled=ankiCardZoomFactor>=3;}
+}
+function ankiSetCardZoom(value){if(!Number.isFinite(value))return;ankiCardZoomFactor=ankiCardZoomBounds(value);ankiApplyCardZoom();}
+(function(){
+ const bar=document.getElementById('ankiCardZoomControls');if(!bar)return;
+ bar.addEventListener('click',e=>{const action=e.target.closest('[data-card-zoom]')?.dataset.cardZoom;if(!action)return;e.stopPropagation();ankiSetCardZoom(action==='reset'?1:ankiCardZoomFactor+(action==='in'?.25:-.25));});
+ const distance=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
+ for(const el of ankiCardZoomTargets()){
+  el.addEventListener('wheel',e=>{if(!e.ctrlKey&&!e.metaKey)return;e.preventDefault();ankiSetCardZoom(ankiCardZoomFactor*Math.exp(-e.deltaY*.006));},{passive:false});
+  el.addEventListener('touchstart',e=>{if(e.touches.length===2){e.preventDefault();ankiCardZoomPinch={el,distance:Math.max(1,distance(e.touches)),factor:ankiCardZoomFactor};ankiCardZoomSuppressClickUntil=Date.now()+500;}},{passive:false});
+  el.addEventListener('touchmove',e=>{if(e.touches.length===2&&ankiCardZoomPinch?.el===el){e.preventDefault();ankiCardZoomSuppressClickUntil=Date.now()+500;ankiSetCardZoom(ankiCardZoomPinch.factor*distance(e.touches)/ankiCardZoomPinch.distance);}},{passive:false});
+  const end=()=>{if(ankiCardZoomPinch?.el===el){ankiCardZoomPinch=null;ankiCardZoomSuppressClickUntil=Date.now()+500;}};
+  el.addEventListener('touchend',end);el.addEventListener('touchcancel',end);
+ }
+ // Suppress only synthetic card clicks after a two-finger gesture, not toolbar actions.
+ document.addEventListener('click',e=>{if(Date.now()<ankiCardZoomSuppressClickUntil&&e.target.closest?.('#studyCard')){e.preventDefault();e.stopImmediatePropagation();}},true);
+ let width=-1;const card=document.getElementById('studyCard');if(card&&typeof ResizeObserver==='function')new ResizeObserver(entries=>{const w=entries[0]?.contentRect.width;if(w!==width){width=w;if(ankiCardZoomFactor!==1)ankiApplyCardZoom();}}).observe(card);
+ ankiApplyCardZoom();
+})();
+</script>
+
 </body>
 </html>
