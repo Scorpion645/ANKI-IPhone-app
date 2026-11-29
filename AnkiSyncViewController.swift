@@ -18,6 +18,20 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
     private let uiUpdateLock = NSRecursiveLock()
     private var hasLaunchedUpdateCheck = false
     private let bookmarkKey = "AnkiSync.iCloudFolderBookmark.v1"
+    // Hold the security scope for the controller lifetime. Each background
+    // operation retains its own lease, so reconnecting never revokes a scope
+    // while an archive/journal operation is using it.
+    private final class FolderLease {
+        let url: URL
+        init?(_ url: URL) {
+            guard url.startAccessingSecurityScopedResource() else { return nil }
+            self.url = url
+        }
+        deinit { url.stopAccessingSecurityScopedResource() }
+    }
+    private let folderAccessLock = NSRecursiveLock()
+    private var rememberedFolderLease: FolderLease?
+    private let folderNameKey = "AnkiSync.iCloudFolderName.v1"
     private var pendingPickerID: String?
     // Separate from the iCloud folder picker: manual Save As must open Files.
     private struct PendingExport {
@@ -234,11 +248,12 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
                 reply(id, error: error.localizedDescription)
             }
         case "status":
-            let folder = bookmarkedFolder()
-            let permitted = folder?.startAccessingSecurityScopedResource() ?? false
-            if permitted { folder?.stopAccessingSecurityScopedResource() }
+            let lease = resolveFolderLease()
+            let permitted = lease != nil
+            let remembered = UserDefaults.standard.data(forKey: bookmarkKey) != nil
             reply(id, data: ["connected": permitted,
-                             "folder": permitted ? (folder?.lastPathComponent ?? "") : "",
+                             "remembered": remembered,
+                             "folder": lease?.url.lastPathComponent ?? UserDefaults.standard.string(forKey: folderNameKey) ?? "",
                              "links": permitted ? loadLinks() : [:]])
         case "versionCapabilities":
             reply(id, data: ["format":1,"maxBytes":maxVersionBytes,"maxVersions":maxVersionsPerDeviceDeck,"retention":"local-backup-v1"])
@@ -583,14 +598,21 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
         guard let id = pendingPickerID else { return }
         pendingPickerID = nil
         guard let selected = urls.first else { reply(id, error: "No folder selected."); return }
-        let previous = bookmarkedFolder()
-        let accessed = selected.startAccessingSecurityScopedResource()
-        defer { if accessed { selected.stopAccessingSecurityScopedResource() } }
+        folderAccessLock.lock()
+        defer { folderAccessLock.unlock() }
+        let previous = resolveFolderLease()?.url
+        let hadBookmark = UserDefaults.standard.data(forKey: bookmarkKey) != nil
+        guard let lease = FolderLease(selected) else {
+            reply(id, error: "iCloud did not grant folder access. Choose the Anki folder again.")
+            return
+        }
         do {
-            let bookmark = try selected.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            let bookmark = try lease.url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
             UserDefaults.standard.set(bookmark, forKey: bookmarkKey)
-            if previous?.standardizedFileURL != selected.standardizedFileURL {
-                // Never keep a writable deck link when the authorized folder changes.
+            UserDefaults.standard.set(lease.url.lastPathComponent, forKey: folderNameKey)
+            rememberedFolderLease = lease
+            if (previous != nil && previous?.standardizedFileURL != selected.standardizedFileURL) || (hadBookmark && previous == nil) {
+                // A changed or unidentifiable root must not inherit writable links.
                 saveLinks([:])
             }
             reply(id, data: ["folder": selected.lastPathComponent])
@@ -599,28 +621,49 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
         }
     }
 
-    private func bookmarkedFolder() -> URL? {
+    private func resolveFolderLease() -> FolderLease? {
+        folderAccessLock.lock()
+        defer { folderAccessLock.unlock() }
+        if let existing = rememberedFolderLease { return existing }
         guard let data = UserDefaults.standard.data(forKey: bookmarkKey) else { return nil }
         var stale = false
         do {
             let url = try URL(resolvingBookmarkData: data, options: [], relativeTo: nil,
                               bookmarkDataIsStale: &stale)
-            if stale, let replacement = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+            guard let lease = FolderLease(url) else { return nil }
+            // Renew only while the security scope is active. A failed renewal
+            // does not erase the previous bookmark or invalidate current access.
+            if stale, let replacement = try? lease.url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
                 UserDefaults.standard.set(replacement, forKey: bookmarkKey)
             }
-            return url
+            UserDefaults.standard.set(url.lastPathComponent, forKey: folderNameKey)
+            rememberedFolderLease = lease
+            return lease
         } catch { return nil }
     }
 
     private func withFolder<T>(_ block: (URL) throws -> T) throws -> T {
-        guard let folder = bookmarkedFolder() else {
-            throw NativeError("Tap 'Connect iCloud Anki' and authorize your Anki folder once.")
+        guard let lease = resolveFolderLease() else {
+            if UserDefaults.standard.data(forKey: bookmarkKey) != nil {
+                throw NativeError("Saved iCloud folder access is temporarily unavailable. AnkiSync will retry; reconnect only if access does not recover.")
+            }
+            throw NativeError("Connect iCloud Anki once to authorize your folder.")
         }
-        guard folder.startAccessingSecurityScopedResource() else {
-            throw NativeError("Saved iCloud folder permission expired. Tap 'Connect iCloud Anki' to authorize it again.")
+        do {
+            return try withExtendedLifetime(lease) { try block(lease.url) }
+        } catch {
+            let e = error as NSError
+            let denied = (e.domain == NSCocoaErrorDomain && [257, 513].contains(e.code)) ||
+                         (e.domain == NSPOSIXErrorDomain && [1, 13].contains(e.code))
+            if denied {
+                // Re-resolve on the NEXT request, not by repeating a possibly
+                // partially completed write. Other operations retain leases.
+                folderAccessLock.lock()
+                if rememberedFolderLease === lease { rememberedFolderLease = nil }
+                folderAccessLock.unlock()
+            }
+            throw error
         }
-        defer { folder.stopAccessingSecurityScopedResource() }
-        return try block(folder)
     }
 
     private func checkedPath(_ relative: String, under folder: URL) throws -> URL {
