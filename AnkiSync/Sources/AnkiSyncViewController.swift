@@ -17,6 +17,8 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
     private let maxUpdateBytes = 8 * 1024 * 1024
     private let uiUpdateLock = NSRecursiveLock()
     private var hasLaunchedUpdateCheck = false
+    private var startupUIChosen = false
+    private let blockedUIRevisionKey = "AnkiSync.UniversalBlockedRevision.v1"
     private let bookmarkKey = "AnkiSync.iCloudFolderBookmark.v1"
     // Hold the security scope for the controller lifetime. Each background
     // operation retains its own lease, so reconnecting never revokes a scope
@@ -112,6 +114,22 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
         ])
         // Keep the HTML at one persistent URL across updates. Do not change
         // WKWebView's file origin every time the IPA receives a newer UI.
+        // Only a cold launch may install automatically. A slow iCloud read never interrupts study.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.finishStartupUI(nil) }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let payload = try? self.verifiedCloudUpdate()
+            DispatchQueue.main.async { self.finishStartupUI(payload) }
+        }
+    }
+
+    private func finishStartupUI(_ payload: Data?) {
+        guard !startupUIChosen else { return }
+        startupUIChosen = true
+        if let data = payload, let path = try? prepareRuntimeHTML(),
+           let current = try? Data(contentsOf: path), uiRevision(data) > uiRevision(current) {
+            try? installSignedHTML(data)
+        }
         do { try loadAppHTML() }
         catch { showError("AnkiSync could not prepare its local interface: " + error.localizedDescription) }
     }
@@ -1200,6 +1218,11 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
         let alert = UIAlertController(title: "Restore AnkiSync interface?",
             message: "Return to the trusted interface bundled with this IPA? Your iCloud deck files are untouched. Export any unsaved changes before restoring.", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Restore previous update", style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            do { try self.restorePreviousHTML(); try self.loadAppHTML() }
+            catch { self.showError("Previous update unavailable: " + error.localizedDescription) }
+        })
         alert.addAction(UIAlertAction(title: "Restore UI", style: .destructive) { [weak self] _ in
             guard let self = self else { return }
             do {
@@ -1254,6 +1277,8 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
     private func checkUIRevision(_ data: Data) throws {
         let current = try Data(contentsOf: prepareRuntimeHTML())
         let incoming = uiRevision(data), installed = uiRevision(current)
+        let blocked = UserDefaults.standard.integer(forKey: blockedUIRevisionKey)
+        guard incoming > blocked || hash(data) == hash(current) else { throw NativeError("This update was restored previously. A newer release is required.") }
         guard incoming > 0, incoming >= installed else { throw NativeError("Older or unversioned interface update blocked. Current UI kept.") }
         guard incoming != installed || hash(data) == hash(current) else { throw NativeError("Different interface has the same revision. Current UI kept.") }
     }
@@ -1266,7 +1291,22 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
     private func restoreBundledHTML() throws {
         uiUpdateLock.lock(); defer { uiUpdateLock.unlock() }
         let dest = try runtimeHTMLURL()
+        let current = (try? Data(contentsOf: dest)).map(uiRevision) ?? 0
+        let floor = max(current, UserDefaults.standard.integer(forKey: blockedUIRevisionKey))
         try bundledHTML().write(to: dest, options: .atomic)
+        UserDefaults.standard.set(floor, forKey: blockedUIRevisionKey)
+    }
+
+    private func restorePreviousHTML() throws {
+        uiUpdateLock.lock(); defer { uiUpdateLock.unlock() }
+        let dest = try runtimeHTMLURL()
+        let current = try Data(contentsOf: dest)
+        let previous = try Data(contentsOf: dest.deletingLastPathComponent().appendingPathComponent("AnkiSync.previous.html"))
+        guard uiRevision(previous) >= uiRevision(try bundledHTML()), uiRevision(previous) < uiRevision(current) else {
+            throw NativeError("No older compatible local interface is available.")
+        }
+        try previous.write(to: dest, options: .atomic)
+        UserDefaults.standard.set(max(uiRevision(current), UserDefaults.standard.integer(forKey: blockedUIRevisionKey)), forKey: blockedUIRevisionKey)
     }
 
     private func installSignedHTML(_ data: Data) throws {
@@ -1303,6 +1343,12 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
     private func verifiedCloudUpdate() throws -> Data {
         try withFolder { folder -> Data in
             let location = folder.appendingPathComponent(updateFolderName, isDirectory: true)
+            let package = location.appendingPathComponent("AnkiSync-Universal-Update.zip")
+            if FileManager.default.fileExists(atPath: package.path) {
+                let values = try? package.resourceValues(forKeys: [.fileSizeKey])
+                if let size = values?.fileSize, size > 20 * 1024 * 1024 { throw NativeError("Update is too large.") }
+                return try verifiedUniversalHTML(try coordinatedRead(package))
+            }
             let htmlURL = location.appendingPathComponent(updateHTMLName)
             let signatureURL = location.appendingPathComponent(updateSignatureName)
             guard FileManager.default.fileExists(atPath: htmlURL.path),
@@ -1327,6 +1373,29 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
             }
             return html
         }
+    }
+
+    private func verifiedUniversalHTML(_ zip: Data) throws -> Data {
+        let entries = try AnkiStoredUpdateZIP.read(zip)
+        guard let manifest = entries["update-manifest.json"], manifest.count <= 65536,
+              let signed = entries["update-manifest.sig"], signed.count <= 1000,
+              let sig = Data(base64Encoded: String(decoding: signed, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
+              let key = Data(base64Encoded: updateSigningKey) else { throw NativeError("Update manifest missing or invalid.") }
+        let pub = try Curve25519.Signing.PublicKey(rawRepresentation: key)
+        guard pub.isValidSignature(sig, for: manifest),
+              let m = try JSONSerialization.jsonObject(with: manifest) as? [String: Any],
+              m["format"] as? String == "AnkiSyncUniversal1",
+              let revision = m["revision"] as? Int, revision > 0,
+              let hashes = m["sha256"] as? [String: String],
+              let minBuild = m["minIOSBuild"] as? Int,
+              let build = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"), build >= minBuild,
+              let html = entries["iOS/AnkiSync.html"], html.count >= 50000, html.count <= maxUpdateBytes,
+              hash(html) == hashes["iOS/AnkiSync.html"], uiRevision(html) == revision,
+              let signatureText = entries["iOS/AnkiSync.sig"], signatureText.count <= 1000,
+              hash(signatureText) == hashes["iOS/AnkiSync.sig"],
+              let signature = Data(base64Encoded: String(decoding: signatureText, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
+              pub.isValidSignature(signature, for: html) else { throw NativeError("Update verification failed or a newer IPA is required.") }
+        return html
     }
 
     private func checkSignedUpdate() throws -> [String: Any] {

@@ -2,7 +2,7 @@
 <!-- AnkiSync v3: compact iCloud-journal dashboard and iPhone screen-fit update. -->
 <html lang="en">
 <head>
-<meta name="ankisync-ui-revision" content="17">
+<meta name="ankisync-ui-revision" content="19">
 <script>window.AnkiIndependentMode=()=>window.AnkiPCBridge?.originalNamedMode!==true;</script>
 <script id="ankisync-ios-native-file-bridge">
 /* Native-only extension. It does not modify card formatting or review logic. */
@@ -2098,6 +2098,27 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
 #toastContainer .anki-toast-error {border-color:#f87171;}
 #toastContainer .anki-toast-dismiss {font-size:18px;line-height:1;padding:2px 5px;color:inherit;}
 </style>
+
+<style id="anki-ui-19-layout-fix">
+/* Reserve separate rows: card content and history inside, actions below. */
+#ankiRevealAtCardBottom { position:relative; inset:auto; transform:none; margin:8px auto 0; width:100%; flex-wrap:wrap; white-space:normal; }
+#view-study .perspective-1000 { flex:0 0 auto; }
+#view-study #frontContent,#view-study #backContent { padding-bottom:6px; min-height:0; flex-shrink:1; }
+#studyCard #cardFront,#studyCard #cardBack { padding-bottom:42px; }
+#studyCard #ankiCardReviewMetaFront,#studyCard #ankiCardReviewMetaBack { font-size:10px; line-height:1.35; bottom:9px; }
+/* A fixed button must never have both vertical insets set. */
+#ankiFloatingCardSave { bottom:auto; top:auto; height:44px; min-height:44px; max-height:44px; width:max-content; max-width:calc(100% - 24px); flex:0 0 auto; padding:0 12px; justify-content:center; line-height:1.2; }
+#studyEditMode > .space-y-4:first-child { scroll-padding-bottom:64px; }
+@media(max-width:700px) {
+ #studyCard #cardFront,#studyCard #cardBack { padding-bottom:48px; }
+ #ankiRevealAtCardBottom { gap:6px; margin-top:7px; }
+ #ankiFloatingCardSave { right:max(10px,env(safe-area-inset-right)); font-size:12px; }
+ #studyEditMode > .space-y-4:first-child { max-height:min(76vh,980px,var(--anki-editor-visible-height,76vh)) !important; padding-bottom:12px; }
+}
+/* Dragging the zoomed image is read-only; native touch scrolling still works. */
+#ankiReadImageZoom .anki-zoom-scroll { cursor:grab; }
+#ankiReadImageZoom .anki-zoom-scroll.anki-image-panning { cursor:grabbing; user-select:none; }
+</style>
 </head>
 <body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col font-sans antialiased selection:bg-indigo-500 selection:text-white">
 
@@ -2442,6 +2463,7 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
 
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToBoundary('editCardFront','line')" class="toolbar-btn" title="Select from cursor to the end of the visual line">To Line End</button>
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToBoundary('editCardFront','paragraph')" class="toolbar-btn" title="Select from cursor to the end of the current paragraph">To Paragraph End</button>
+                  <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToNextPunctuation('editCardFront',true)" class="toolbar-btn" title="Select from cursor through the next full stop" aria-label="Select to next full stop">To Next .</button>
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToNextPunctuation('editCardFront')" class="toolbar-btn" title="Select through next comma, period, semicolon, colon, question mark, or Arabic punctuation" aria-label="Select to next comma, period, semicolon, or Arabic punctuation"><i class="fa-solid fa-i-cursor"></i> To , . ; : ?</button>
                 </div>
                 <button type="button" onmousedown="event.preventDefault()" onclick="insertBackClozeField('editCardFront')" class="toolbar-btn mb-1" title="Convert selected front text to a cloze, or insert a new cloze field"><i class="fa-solid fa-square-plus"></i> Add Cloze Field</button>
@@ -2511,6 +2533,7 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
 
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToBoundary('editCardBack','line')" class="toolbar-btn" title="Select from cursor to the end of the visual line">To Line End</button>
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToBoundary('editCardBack','paragraph')" class="toolbar-btn" title="Select from cursor to the end of the current paragraph">To Paragraph End</button>
+                  <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToNextPunctuation('editCardBack',true)" class="toolbar-btn" title="Select from cursor through the next full stop" aria-label="Select to next full stop">To Next .</button>
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToNextPunctuation('editCardBack')" class="toolbar-btn" title="Select through next comma, period, semicolon, colon, question mark, or Arabic punctuation" aria-label="Select to next comma, period, semicolon, or Arabic punctuation"><i class="fa-solid fa-i-cursor"></i> To , . ; : ?</button>
                   <button type="button" id="ankiSaveChangesToolbar" onclick="saveCardEdits()" class="anki-toolbar-save px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold shadow-sm transition" title="Save Changes"><i class="fa-solid fa-floppy-disk"></i> Save Changes</button>
                 </div>
@@ -2624,6 +2647,8 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToSpace('createCardFront',3)" class="toolbar-btn anki-space-select-btn" title="Select from cursor to the third following space" aria-label="Select to space 3">3</button>
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToSpace('createCardFront',4)" class="toolbar-btn anki-space-select-btn" title="Select from cursor to the fourth following space" aria-label="Select to space 4">4</button>
 
+                  <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToNextPunctuation('createCardFront',true)" class="toolbar-btn" title="Select from cursor through the next full stop" aria-label="Select to next full stop">To Next .</button>
+                  <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToBoundary('createCardFront','paragraph')" class="toolbar-btn" title="Select from cursor to end of paragraph">To Paragraph End</button>
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToNextPunctuation('createCardFront')" class="toolbar-btn" title="Select through next comma, period, semicolon, colon, question mark, or Arabic punctuation" aria-label="Select to next comma, period, semicolon, or Arabic punctuation"><i class="fa-solid fa-i-cursor"></i> To , . ; : ?</button>
             </div>
             
@@ -2693,6 +2718,8 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToSpace('createCardBack',3)" class="toolbar-btn anki-space-select-btn" title="Select from cursor to the third following space" aria-label="Select to space 3">3</button>
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToSpace('createCardBack',4)" class="toolbar-btn anki-space-select-btn" title="Select from cursor to the fourth following space" aria-label="Select to space 4">4</button>
 
+                  <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToNextPunctuation('createCardBack',true)" class="toolbar-btn" title="Select from cursor through the next full stop" aria-label="Select to next full stop">To Next .</button>
+                  <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToBoundary('createCardBack','paragraph')" class="toolbar-btn" title="Select from cursor to end of paragraph">To Paragraph End</button>
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToNextPunctuation('createCardBack')" class="toolbar-btn" title="Select through next comma, period, semicolon, colon, question mark, or Arabic punctuation" aria-label="Select to next comma, period, semicolon, or Arabic punctuation"><i class="fa-solid fa-i-cursor"></i> To , . ; : ?</button>
                   <button type="button" id="ankiSaveNewToolbar" onclick="saveNewCard()" class="anki-toolbar-save px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold shadow-sm transition" title="Save Flashcard"><i class="fa-solid fa-floppy-disk"></i> Save Flashcard</button>
             </div>
@@ -2838,6 +2865,8 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToSpace('modalCardFront',3)" class="toolbar-btn anki-space-select-btn" title="Select from cursor to the third following space" aria-label="Select to space 3">3</button>
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToSpace('modalCardFront',4)" class="toolbar-btn anki-space-select-btn" title="Select from cursor to the fourth following space" aria-label="Select to space 4">4</button>
 
+                  <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToNextPunctuation('modalCardFront',true)" class="toolbar-btn" title="Select from cursor through the next full stop" aria-label="Select to next full stop">To Next .</button>
+                  <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToBoundary('modalCardFront','paragraph')" class="toolbar-btn" title="Select from cursor to end of paragraph">To Paragraph End</button>
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToNextPunctuation('modalCardFront')" class="toolbar-btn" title="Select through next comma, period, semicolon, colon, question mark, or Arabic punctuation" aria-label="Select to next comma, period, semicolon, or Arabic punctuation"><i class="fa-solid fa-i-cursor"></i> To , . ; : ?</button>
           </div>
 <button type="button" onmousedown="event.preventDefault()" onclick="insertBackClozeField('modalCardFront')" class="toolbar-btn mb-1" title="Convert selected front text to a cloze, or insert a new cloze field"><i class="fa-solid fa-square-plus"></i> Add Cloze Field</button>
@@ -2917,6 +2946,8 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToSpace('modalCardBack',3)" class="toolbar-btn anki-space-select-btn" title="Select from cursor to the third following space" aria-label="Select to space 3">3</button>
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToSpace('modalCardBack',4)" class="toolbar-btn anki-space-select-btn" title="Select from cursor to the fourth following space" aria-label="Select to space 4">4</button>
 
+                  <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToNextPunctuation('modalCardBack',true)" class="toolbar-btn" title="Select from cursor through the next full stop" aria-label="Select to next full stop">To Next .</button>
+                  <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToBoundary('modalCardBack','paragraph')" class="toolbar-btn" title="Select from cursor to end of paragraph">To Paragraph End</button>
                   <button type="button" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="ankiSelectToNextPunctuation('modalCardBack')" class="toolbar-btn" title="Select through next comma, period, semicolon, colon, question mark, or Arabic punctuation" aria-label="Select to next comma, period, semicolon, or Arabic punctuation"><i class="fa-solid fa-i-cursor"></i> To , . ; : ?</button>
                   <button type="button" id="ankiSaveAddToolbar" onclick="saveModalCard()" class="anki-toolbar-save px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold shadow-sm transition" title="Save & Add Card"><i class="fa-solid fa-floppy-disk"></i> Save & Add Card</button>
           </div>
@@ -8916,7 +8947,54 @@ function ankiSelectAllEditorText(editorId) {
 
 /* Select cursor to the end of its visual line or HTML paragraph.
    Works across styled spans without replacing or mutating editor content. */
+/* End paragraph = nearest HTML paragraph/block, explicit BR, or newline.
+   Walk the existing DOM so formatting and cloze markup are preserved. */
+function ankiSelectToParagraphEnd(editorId) {
+  const editor=document.getElementById(editorId),sel=window.getSelection();
+  if (!ankiAutoSelectEditorIds.has(editorId)||!editor?.isContentEditable||!sel) return;
+  const within=r=>r&&editor.contains(r.startContainer)&&editor.contains(r.endContainer);
+  const current=sel.rangeCount?sel.getRangeAt(0):null;
+  const start=(within(current)?current:(activeEditorId===editorId&&within(savedRange)?savedRange:null))?.cloneRange();
+  if(!start){showToast('Place the cursor in this text field first.');return;}
+  start.collapse(true);
+  const blocks=new Set(['P','DIV','LI','H1','H2','H3','H4','H5','H6','BLOCKQUOTE','PRE','SECTION','ARTICLE']);
+  let root=start.startContainer.nodeType===Node.TEXT_NODE?start.startContainer.parentElement:start.startContainer;
+  while(root&&root!==editor&&!blocks.has(root.tagName))root=root.parentElement;
+  root=root||editor;
+  let endNode=null,endOffset=0,stopped=false;
+  function walk(parent){
+    for(const node of parent.childNodes){
+      if(stopped)return;
+      if(node.nodeType===Node.TEXT_NODE){
+        if(start.comparePoint(node,node.length)===-1)continue;
+        const offset=node===start.startContainer?start.startOffset:0;
+        if(offset>=node.length)continue;
+        const br=node.data.indexOf('\n',offset);
+        const end=br<0?node.length:br;
+        if(end>offset){endNode=node;endOffset=end;}
+        if(br>=0)stopped=true;
+      }else if(node.nodeType===Node.ELEMENT_NODE){
+        const idx=Array.prototype.indexOf.call(parent.childNodes,node);
+        if(start.comparePoint(parent,idx+1)===-1)continue;
+        if(node.tagName==='BR'||(blocks.has(node.tagName)&&!node.contains(start.startContainer))){
+          if(start.comparePoint(parent,idx)>=0)stopped=true;
+          continue;
+        }
+        if(node.getAttribute('contenteditable')==='false')continue;
+        walk(node);
+      }
+    }
+  }
+  walk(root);
+  if(!endNode)return;
+  const range=document.createRange();range.setStart(start.startContainer,start.startOffset);range.setEnd(endNode,endOffset);
+  if(range.collapsed)return;
+  if(document.activeElement!==editor)editor.focus({preventScroll:true});
+  sel.removeAllRanges();sel.addRange(range);activeEditorId=editorId;savedRange=range.cloneRange();
+}
+
 function ankiSelectToBoundary(editorId, mode) {
+  if(mode==='paragraph')return ankiSelectToParagraphEnd(editorId);
   if (!ankiAutoSelectEditorIds.has(editorId) || !['line','paragraph'].includes(mode)) return;
   const editor=document.getElementById(editorId), sel=window.getSelection();
   if (!editor?.isContentEditable || !sel) return;
@@ -8968,7 +9046,7 @@ function ankiSelectToBoundary(editorId, mode) {
 /* Select from the actual DOM caret (not a flattened text offset) through the
    next punctuation mark. Includes English , . ; : ? and Arabic ، ؛ ۔ ؟.
    HTML structure, existing formatting, and bidi text are untouched. */
-function ankiSelectToNextPunctuation(editorId) {
+function ankiSelectToNextPunctuation(editorId, periodOnly=false) {
   if (!ankiAutoSelectEditorIds.has(editorId)) return;
   const editor = document.getElementById(editorId);
   if (!editor || !editor.isContentEditable) return;
@@ -8998,7 +9076,7 @@ function ankiSelectToNextPunctuation(editorId) {
     if (offset >= node.length) continue;
     lastNode = node;
     lastOffset = node.length;
-    const match = /[,.;:?,،؛۔؟]/u.exec(node.data.slice(offset));
+    const match = (periodOnly ? /[.۔]/u : /[,.;:?,،؛۔؟]/u).exec(node.data.slice(offset));
     if (match) {
       endNode = node;
       endOffset = offset + match.index + match[0].length;
@@ -13607,10 +13685,12 @@ root.AnkiSyncJournal={enabled,activate,sync,dirty,label,level,presentation,combi
     let mode = null;
     const position = () => {
       const vv = window.visualViewport;
-      if (!vv) { button.style.top = ''; return; }
-      // Keep the button above the on-screen iOS keyboard when the visual viewport shrinks.
-      const height = button.getBoundingClientRect().height || 46;
-      button.style.top = Math.max(12, Math.floor(vv.offsetTop + vv.height - height - 16)) + 'px';
+      const viewportTop = vv ? vv.offsetTop : 0;
+      const viewportHeight = vv ? vv.height : window.innerHeight;
+      // Explicit height and one vertical inset prevent stretching on iOS.
+      button.style.bottom = 'auto';
+      button.style.top = Math.max(viewportTop + 4, Math.floor(viewportTop + viewportHeight - 44 - 12)) + 'px';
+      document.documentElement.style.setProperty('--anki-editor-visible-height',Math.max(100,Math.floor(viewportHeight-112))+'px');
     };
     const update = () => {
       let nextMode = null;
@@ -14045,6 +14125,11 @@ function ankiOpenCardImageZoom(wrapper){
  function keys(e){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close();}else if(e.key==='+'||e.key==='='){e.preventDefault();apply(factor*1.3);}else if(e.key==='-'){e.preventDefault();apply(factor/1.3);}}
  overlay.addEventListener('click',e=>{const action=e.target.closest('[data-zoom]')?.dataset.zoom;if(action==='close')close();else if(action==='fit')fit();else if(action==='in')apply(factor*1.3);else if(action==='out')apply(factor/1.3);});
  scroll.addEventListener('wheel',e=>{if(!e.ctrlKey&&!e.metaKey)return;e.preventDefault();const r=scroll.getBoundingClientRect();apply(factor*Math.exp(-e.deltaY*.008),e.clientX-r.left,e.clientY-r.top);},{passive:false});
+ let dragPan=null;
+ scroll.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse'||e.button!==0||(scroll.scrollWidth<=scroll.clientWidth&&scroll.scrollHeight<=scroll.clientHeight))return;dragPan={id:e.pointerId,x:e.clientX,y:e.clientY,left:scroll.scrollLeft,top:scroll.scrollTop};scroll.setPointerCapture(e.pointerId);scroll.classList.add('anki-image-panning');e.preventDefault();});
+ scroll.addEventListener('pointermove',e=>{if(!dragPan||dragPan.id!==e.pointerId)return;scroll.scrollLeft=dragPan.left-(e.clientX-dragPan.x);scroll.scrollTop=dragPan.top-(e.clientY-dragPan.y);});
+ const endPan=e=>{if(!dragPan||dragPan.id!==e.pointerId)return;dragPan=null;scroll.classList.remove('anki-image-panning');if(scroll.hasPointerCapture(e.pointerId))scroll.releasePointerCapture(e.pointerId);};
+ ['pointerup','pointercancel','lostpointercapture'].forEach(type=>scroll.addEventListener(type,endPan));
  const distance=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
  scroll.addEventListener('touchstart',e=>{if(e.touches.length===2){e.preventDefault();pinch={distance:distance(e.touches),factor};}},{passive:false});
  scroll.addEventListener('touchmove',e=>{if(e.touches.length===2&&pinch){e.preventDefault();const r=scroll.getBoundingClientRect(),t=e.touches;apply(pinch.factor*distance(t)/Math.max(1,pinch.distance),(t[0].clientX+t[1].clientX)/2-r.left,(t[0].clientY+t[1].clientY)/2-r.top);}},{passive:false});
