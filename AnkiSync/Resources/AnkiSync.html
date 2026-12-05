@@ -2,7 +2,7 @@
 <!-- AnkiSync v3: compact iCloud-journal dashboard and iPhone screen-fit update. -->
 <html lang="en">
 <head>
-<meta name="ankisync-ui-revision" content="19">
+<meta name="ankisync-ui-revision" content="21">
 <script>window.AnkiIndependentMode=()=>window.AnkiPCBridge?.originalNamedMode!==true;</script>
 <script id="ankisync-ios-native-file-bridge">
 /* Native-only extension. It does not modify card formatting or review logic. */
@@ -6964,9 +6964,9 @@ const content = await zip.generateAsync({ type: "blob" });
             <div id="ankiSyncTechnical-${ankiEscapeHtml(deckId)}" class="anki-sync-technical pt-2">${ankiEscapeHtml(journalView.detail)}</div>
             <div class="anki-journal-countdown text-[11px] text-slate-400" data-journal-id="${ankiEscapeHtml(deckId)}" aria-live="off">${ankiEscapeHtml(window.AnkiSyncJournal?.countdownLabel?.(deckId)||'Next journal check: —')}</div>
             <div class="flex flex-wrap gap-2 pt-2">
-              <button type="button" onclick="AnkiSyncJournal.activate(decodeURIComponent('${syncIdArg}'))"
+              <button type="button" id="ankiSyncToggle-${ankiEscapeHtml(deckId)}" onclick="AnkiSyncJournal.toggleOrReview(decodeURIComponent('${syncIdArg}'))"
                 class="px-2.5 py-1.5 rounded-lg font-semibold bg-indigo-500/15 border border-indigo-500/40 text-indigo-300"
-                title="Pause or resume this deck's iCloud change journal">${window.AnkiSyncJournal?.enabled(deckId)?'Pause automatic sync':'Resume automatic sync'}</button>
+                title="${ankiEscapeHtml(window.AnkiSyncJournal?.controlTooltip(deckId)||'Manage automatic sync')}">${ankiEscapeHtml(window.AnkiSyncJournal?.controlLabel(deckId)||'Checking sync status…')}</button>
               <button type="button" onclick="AnkiSyncJournal.sync(decodeURIComponent('${syncIdArg}'),true)"
                 class="px-2.5 py-1.5 rounded-lg font-semibold bg-slate-700 border border-slate-600 text-slate-200">Sync Now</button>
               <button type="button" onclick="AnkiSyncJournal.inspect(decodeURIComponent('${syncIdArg}'))"
@@ -12398,11 +12398,88 @@ function status(id,message){messages.set(String(id),message);
   const technical=document.getElementById('ankiSyncTechnical-'+String(id));
   if(technical&&technical.textContent!==v.detail)technical.textContent=v.detail;
   paintCombined(id);
+  paintSyncControl(id);
 }
 function label(id){return messages.get(String(id)) ||
   (enabled(id)?'Checking iCloud Changes…':
   'Not syncing · '+(appState?.decks?.[id]?.ankiJournalManualPause?'paused by you':'iCloud Changes not enabled'));}
 function enabled(id){return !!appState?.decks?.[id]?.ankiJournal?.enabled;}
+// Distinguish never-enabled, paused, running and conflicted journals.
+// The control must never advertise Resume when synchronization is already active.
+function hasSyncConflict(id){
+  const d=appState?.decks?.[id];
+  return !!d?.ankiJournal?.conflict || /^(INITIAL CONFLICT|CONFLICT HELD)/i.test(label(id));
+}
+function controlLabel(id){
+  if(hasSyncConflict(id))return 'Review sync conflict';
+  if(enabled(id))return 'Pause automatic sync';
+  const d=appState?.decks?.[id];
+  if(d?.ankiJournalManualPauseV4 || d?.ankiJournalManualPause)return 'Resume automatic sync';
+  return 'Enable automatic sync';
+}
+function controlTooltip(id){
+  if(hasSyncConflict(id))return 'Inspect differences without overwriting cards or review history';
+  if(enabled(id))return 'Automatic journal synchronization is active; tap to pause';
+  if(controlLabel(id)==='Resume automatic sync')return 'Automatic journal synchronization is paused; tap to resume';
+  return 'Connect this deck to a verified iCloud journal';
+}
+function paintSyncControl(id){
+  const el=document.getElementById('ankiSyncToggle-'+String(id));if(!el)return;
+  const next=controlLabel(id),tip=controlTooltip(id);
+  if(el.textContent!==next)el.textContent=next;
+  if(el.title!==tip)el.title=tip;
+}
+function showReadOnlyConflictReport(title,lines){
+  const old=document.getElementById('ankiReadOnlyConflictOverlay');if(old)old.remove();
+  const overlay=document.createElement('div');overlay.id='ankiReadOnlyConflictOverlay';
+  overlay.style.cssText='position:fixed;inset:0;z-index:2147483640;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:16px';
+  const panel=document.createElement('div');
+  panel.style.cssText='max-width:650px;width:100%;max-height:85vh;overflow:auto;background:#1e293b;color:#e2e8f0;border:1px solid #64748b;border-radius:16px;padding:20px;box-shadow:0 8px 32px #0009';
+  const heading=document.createElement('h2');heading.textContent=title;heading.style.cssText='font-weight:700;font-size:18px;margin-bottom:12px';
+  const body=document.createElement('pre');body.textContent=lines.join('\n');body.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 ui-monospace,monospace';
+  const close=document.createElement('button');close.type='button';close.textContent='Close';close.style.cssText='display:block;margin:18px 0 0 auto;padding:10px 28px;border-radius:9px;background:#4f46e5;color:white;font-weight:700';
+  close.onclick=()=>overlay.remove();panel.append(heading,body,close);overlay.append(panel);document.body.append(overlay);
+}
+async function reviewConflict(id){
+  id=String(id);const d=appState?.decks?.[id];if(!d)return;
+  const lines=['READ-ONLY comparison. No journal, card, or archive will be modified.',
+    'Deck: '+(d.name||id),'Local cards: '+current(id).length,
+    'Local review counts: '+current(id).reduce((sum,c)=>sum+(Number(c?.reviewData?.reviewCount)||0),0),
+    'Sync enabled: '+(enabled(id)?'yes':'no'),'Current reason: '+label(id),''];
+  try{
+    const t=checkAvailable(),key=keyFor(id,d),listing=await t.list(key);
+    lines.push('Journal key: '+key,'Change files: '+pendingList(listing).length);
+    const manifest=await readManifest(t,key,id,listing)||await recoverMissingManifest(t,key,id);
+    if(!manifest){lines.push('No verified baseline available yet. Existing records were left untouched.');}
+    else{
+      lines.push('Baseline cards: '+manifest.cards.length);
+      // Replay all verified events; never use the mismatching local cards as a replacement baseline.
+      const history=await replay(t,key,id,manifest,[],true);
+      const remote=history.cards,local=current(id),byId=new Map(remote.map(c=>[String(c.id),c]));
+      let contentDiff=0,reviewDiff=0,localOnly=0;const remoteIds=new Set(remote.map(c=>String(c.id)));
+      for(const c of local){const other=byId.get(String(c.id));if(!other){localOnly++;continue;}
+        const fields=new Set([...Object.keys(c),...Object.keys(other)]);
+        let hasContent=false,hasReview=false;
+        for(const field of fields){
+          const a=Object.prototype.hasOwnProperty.call(c,field)?core.canonical(c[field]):'__missing__';
+          const b=Object.prototype.hasOwnProperty.call(other,field)?core.canonical(other[field]):'__missing__';
+          if(a!==b){if(field==='reviewData')hasReview=true;else if(field!=='id')hasContent=true;}
+        }
+        if(hasContent)contentDiff++;if(hasReview)reviewDiff++;
+      }
+      const remoteOnly=remote.filter(c=>!local.some(x=>String(x.id)===String(c.id))).length;
+      lines.push('Replayed journal cards: '+remote.length,'Verified journal events: '+history.events.length,
+        'Cards with review-state differences: '+reviewDiff,'Cards with content/other differences: '+contentDiff,
+        'Cards only in local deck: '+localOnly,'Cards only in journal: '+remoteOnly);
+      if(!contentDiff&&!localOnly&&!remoteOnly&&reviewDiff)lines.push('Review history differs. Preserve the newer local backup and do NOT replace it with an older checkpoint.');
+      else if(!contentDiff&&!reviewDiff&&!localOnly&&!remoteOnly)lines.push('Deck contents match the replayed journal tip. Retry connection after confirming other devices are paused.');
+      else lines.push('Changes need reconciliation. Do not reset the journal or overwrite either version.');
+    }
+  }catch(e){lines.push('Comparison could not complete: '+(e?.message||String(e)),'No changes were applied.');}
+  showReadOnlyConflictReport('iCloud journal conflict report',lines);
+}
+function toggleOrReview(id){return hasSyncConflict(id)?reviewConflict(id):activate(id);}
+
 async function persist(id){
   persisting.add(id);
   try{const ok=await saveLocalState();if(ok!==true)throw Error('Local browser save not verified; sync stopped.');}finally{persisting.delete(id);}
@@ -12515,6 +12592,43 @@ async function replay(t,key,id,manifest,local,full=false,matchSeen=null){
   if(JSON.stringify(pendingList(await t.list(key)))!==JSON.stringify(names))throw Error('Journal changed during connection; retrying');
   return full?{match,cards:remote,seen,events,names,manifest}:match;
 }
+// Verified three-way joining: reconstruct the portable checkpoint from immutable
+// journal events and use field-level CAS to rebase edits. Never synthesize a
+// review merge when both devices modified reviewData on the same card.
+async function verifiedRebase(t,key,id,manifest,local,portable){
+  if(!portable || !portable.seen || !portable.cardFingerprints ||
+      typeof portable.seen!=='object' || Array.isArray(portable.seen) ||
+      typeof portable.cardFingerprints!=='object' || Array.isArray(portable.cardFingerprints))return null;
+  const hist=await replay(t,key,id,manifest,local,true);
+  const target=portable.seen,seen={},end=hist.seen;
+  for(const [dev,n] of Object.entries(target)){
+    if(!/^device-[a-f0-9]{32}$/.test(dev)||!Number.isSafeInteger(n)||n<0||n>(end[dev]||0))return null;
+  }
+  // The base must be an actual complete journal prefix. An unrelated checkpoint,
+  // incomplete download, or diverged history cannot authorize a rebase.
+  let ancestor=manifest.cards.slice(),matched=Object.keys(target).every(dev=>target[dev]===0);
+  if(!matched){
+    for(const event of hist.events){
+      if(event.seq>(target[event.device]||0))break;
+      const updated=apply(ancestor,event,true);
+      if(updated.problems.length)return null;
+      ancestor=updated.cards;seen[event.device]=event.seq;
+      if(Object.entries(target).every(([dev,n])=>(seen[dev]||0)===n)){
+        matched=true;break;
+      }
+    }
+  }
+  if(!matched || !Object.entries(target).every(([dev,n])=>(seen[dev]||0)===n))return null;
+  if(core.canonical(shadowMap(ancestor))!==core.canonical(portable.cardFingerprints))return null;
+  const patches=diff(portable.cardFingerprints,local);
+  if(!patches.length)return {cards:hist.cards,remote:hist.cards,seen:hist.seen,changes:0};
+  // CAS checks original field hash against the journal tip. Any overlapping
+  // field modifications remain a conflict, including review scheduling data.
+  const applied=apply(hist.cards,{patches},true);
+  if(applied.problems.length)return null;
+  currentUnique(applied.cards);
+  return {cards:applied.cards,remote:hist.cards,seen:hist.seen,changes:patches.length};
+}
 async function activate(id,automatic=false){
   id=String(id);if(joins.has(id))return joins.get(id);
   const task=(async()=>{
@@ -12564,7 +12678,11 @@ async function activate(id,automatic=false){
         if(!manifest)continue;found=true;
         if(!manifest)throw Error('Manifest temporarily unavailable');
         try{const match=await replay(t,key,id,manifest,local);
-        if(match)matches.push({key,manifest,match});}catch(err){console.warn('Journal candidate not verified',key,err);}
+        if(match)matches.push({key,manifest,match});
+        else if(key===deck.ankiPortableJournalKey && deck.ankiPortableCheckpoint){
+          const rebased=await verifiedRebase(t,key,id,manifest,local,deck.ankiPortableCheckpoint);
+          if(rebased)matches.push({key,manifest,match:{cards:rebased.remote,seen:rebased.seen},rebased});
+        }}catch(err){console.warn('Journal candidate not verified',key,err);}
       }
       // A portable key is authoritative only when the archive matches the
       // actual journal. Do not silently pick among multiple legacy branches.
@@ -12591,7 +12709,7 @@ async function activate(id,automatic=false){
         if(!match)throw Error('Another device initialized a different baseline; local copy retained');
         matches=[{key:originalKey,manifest,match}];
       }
-      const {key,manifest,match}=matches[0];
+      const {key,manifest,match,rebased}=matches[0];
       if(appState.decks[id]!==deck||!core.sameCards(local,current(id)))throw Error('Local edits arrived during connection; retrying');
       if(Object.entries(appState.decks).some(([other,d])=>other!==id&&d.ankiJournal?.enabled&&d.ankiJournal.key===key))throw Error('This journal is already open in another local tile');
       const backup={cards:deck.cards,ankiJournal:deck.ankiJournal,ankiJournalSource:deck.ankiJournalSource,ankiPortableJournalKey:deck.ankiPortableJournalKey,ankiJournalManualPause:deck.ankiJournalManualPause,ankiJournalManualPauseV4:deck.ankiJournalManualPauseV4};
@@ -12599,12 +12717,15 @@ async function activate(id,automatic=false){
       // Canonicalize only exporter-induced MIME differences. Replaying from a
       // matched historical state preserves the local review stamps exactly.
       const remoteById=new Map(match.cards.map(c=>[String(c.id),c]));
-      deck.cards=deck.cards.map(c=>clone(remoteById.get(String(c.id))));
+      // A verified rebase retains local changes while using the journal tip as
+      // the acknowledged shadow; the next sync publishes only those changes.
+      const acknowledged=rebased?rebased.remote:deck.cards.map(c=>clone(remoteById.get(String(c.id))));
+      deck.cards=rebased?clone(rebased.cards):acknowledged;
       deck.ankiJournalSource=manifest.source;deck.ankiPortableJournalKey=key;
-      deck.ankiJournal={version:1,enabled:true,key,device,seen:match.seen,shadow:shadowMap(deck.cards),pendingEvent:null,pendingShadow:null,conflict:null,createdAt:Date.now()};
+      deck.ankiJournal={version:1,enabled:true,key,device,seen:match.seen,shadow:shadowMap(acknowledged),pendingEvent:null,pendingShadow:null,conflict:null,createdAt:Date.now()};
       deck.ankiJournalManualPause=false;deck.ankiJournalManualPauseV4=false;
       try{await persist(id);}catch(e){Object.assign(deck,backup);throw e;}
-      status(id,'Connected automatically');refresh(id);await sync(id,false);
+      status(id,rebased?'Verified local changes retained · publishing safely':'Connected automatically');refresh(id);await sync(id,false);
     }catch(err){status(id,'iCloud change journal waiting: '+(err.message||err));console.warn('Automatic journal connection:',id,err);}
   })();
   joins.set(id,task);try{return await task;}finally{joins.delete(id);retryAt.set(id,Date.now()+30000);}
@@ -12909,6 +13030,7 @@ function paintCombined(id){
   if(el.className!==cls)el.className=cls;
   const note=document.getElementById('ankiPlainSync-'+id);
   if(note&&note.textContent!==v.reason)note.textContent=v.reason;
+  paintSyncControl(id);
 }
 function paintCopy(id){const v=copyPresentation(id),el=document.getElementById('ankiCopyState-'+id),detail=document.getElementById('ankiCopyDetail-'+id);
   if(el){if(el.textContent!==v.text)el.textContent=v.text;const cls='text-[11px] font-semibold '+({ok:'text-emerald-400',waiting:'text-amber-300',bad:'text-red-400',off:'text-slate-400'}[v.level]||'text-slate-400');if(el.className!==cls)el.className=cls;if(el.title!==v.detail)el.title=v.detail;}
@@ -13659,7 +13781,7 @@ async function reconnectVerifiedEcho(id){
   }
 }
 
-root.AnkiSyncJournal={enabled,activate,sync,dirty,label,level,presentation,combinedPresentation,countdownLabel,onReady,autoScan,inspect,reconnectVerifiedEcho,
+root.AnkiSyncJournal={enabled,activate,toggleOrReview,reviewConflict,controlLabel,controlTooltip,sync,dirty,label,level,presentation,combinedPresentation,countdownLabel,onReady,autoScan,inspect,reconnectVerifiedEcho,
   // pure helpers exposed for regression tests
   portableIdentity,publishArchive,archiveLabel,archiveSummary,copyPresentation,verifyCopy,exportLatest,versionLabel,versionPilotEnabled,toggleVersionPilot,sessionOpen,sessionClose,_test:{compareArchiveCopy,vectorRelation,keyFor,fingerprints,diff,apply,seenReady,deviceId,sourceName,replay,equivalentCards,migrateEcho,validateStarArchiveMetadata,readArchiveCards,verifyEmbeddedRecovery,recoverMissingManifest,ensureManifest,readManifest}};
 })(window);
