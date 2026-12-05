@@ -558,12 +558,26 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
     // This broke Delete, hard resets, selecting iCloud files, and other controls.
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        // WebKit requires each JS dialog completion to be resolved.
+        // If another modal is already active or the view is not visible,
+        // presenting another alert may fail and leave the handler unresolved.
+        guard isViewLoaded, view.window != nil, presentedViewController == nil else {
+            completionHandler()
+            return
+        }
         let alert = UIAlertController(title: "AnkiSync", message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
         present(alert, animated: true)
     }
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        // WebKit requires each JS dialog completion to be resolved.
+        // If another modal is already active or the view is not visible,
+        // presenting another alert may fail and leave the handler unresolved.
+        guard isViewLoaded, view.window != nil, presentedViewController == nil else {
+            completionHandler(false)
+            return
+        }
         let alert = UIAlertController(title: "AnkiSync", message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
         alert.addAction(UIAlertAction(title: "Confirm", style: .default) { _ in completionHandler(true) })
@@ -572,6 +586,13 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
                  defaultText: String?, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping (String?) -> Void) {
+        // WebKit requires each JS dialog completion to be resolved.
+        // If another modal is already active or the view is not visible,
+        // presenting another alert may fail and leave the handler unresolved.
+        guard isViewLoaded, view.window != nil, presentedViewController == nil else {
+            completionHandler(nil)
+            return
+        }
         let alert = UIAlertController(title: "AnkiSync", message: prompt, preferredStyle: .alert)
         alert.addTextField { field in field.text = defaultText }
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })
