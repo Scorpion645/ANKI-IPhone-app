@@ -10,7 +10,7 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
                                     UIDocumentPickerDelegate, WKNavigationDelegate, WKUIDelegate {
     private var webView: WKWebView!
     // Pinned Ed25519 key: iCloud updates run ONLY if signed by the local publisher.
-    private let updateSigningKey = "F6XHgY8yFvu8FG2IQUqiKf8hEIQWnKi6A1oBhkdXZ98="
+    private let updateSigningKey = "rPAfOjGaw7On4BR7bWrzi7rUIWvC7Kq6e6n9Ja4II60="
     private let updateFolderName = "AnkiSync-Updates"
     private let updateHTMLName = "AnkiSync.html"
     private let updateSignatureName = "AnkiSync.sig"

@@ -2,7 +2,7 @@
 <!-- AnkiSync v3: compact iCloud-journal dashboard and iPhone screen-fit update. -->
 <html lang="en">
 <head>
-<meta name="ankisync-ui-revision" content="21">
+<meta name="ankisync-ui-revision" content="23">
 <script>window.AnkiIndependentMode=()=>window.AnkiPCBridge?.originalNamedMode!==true;</script>
 <script id="ankisync-ios-native-file-bridge">
 /* Native-only extension. It does not modify card formatting or review logic. */
@@ -6969,16 +6969,15 @@ const content = await zip.generateAsync({ type: "blob" });
                 title="${ankiEscapeHtml(window.AnkiSyncJournal?.controlTooltip(deckId)||'Manage automatic sync')}">${ankiEscapeHtml(window.AnkiSyncJournal?.controlLabel(deckId)||'Checking sync status…')}</button>
               <button type="button" onclick="AnkiSyncJournal.sync(decodeURIComponent('${syncIdArg}'),true)"
                 class="px-2.5 py-1.5 rounded-lg font-semibold bg-slate-700 border border-slate-600 text-slate-200">Sync Now</button>
+              ${!isStarred?`<button type="button" onclick="AnkiSyncJournal.requestResetJournal(decodeURIComponent('${syncIdArg}'))" class="px-2.5 py-1.5 rounded-lg font-semibold bg-amber-500/15 border border-amber-500/40 text-amber-300" title="Create a new isolated journal without deleting cards, reviews, or the old journal">New sync identity</button>`:''}
               <button type="button" onclick="AnkiSyncJournal.inspect(decodeURIComponent('${syncIdArg}'))"
                 class="px-2.5 py-1.5 rounded-lg font-semibold bg-slate-700 border border-slate-600 text-slate-200" title="Read-only: check Windows bridge and journal identity">Check journal</button>
               ${!isStarred&&/critical.?care.?echocardiography/i.test(String(deck.name||'')+' '+String(deck.sourceFileName||''))?`              <button type="button" onclick="AnkiSyncJournal.reconnectVerifiedEcho(decodeURIComponent('${syncIdArg}'))"
                 class="px-2.5 py-1.5 rounded-lg font-semibold bg-amber-500/15 border border-amber-500/40 text-amber-300" title="Reattach only if the complete local deck matches the existing 27-card journal with every card and review field verified">Verify &amp; reconnect Echo journal</button>`:``}
               ${window.AnkiIndependentMode()?'':`<button type="button" onclick="AnkiSharedArchive.rebuild(decodeURIComponent('${syncIdArg}'))"
-                class="px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-500/15 border border-emerald-500/40 text-emerald-300" title="Safely rebuild the same iCloud .apkg from this device after journal sync">Check archive publisher</button>`}
+                class="px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-500/15 border border-emerald-500/40 text-emerald-300" title="Safely rebuild the same iCloud .apkg from this device after journal sync">Rebuild shared .apkg</button>`}
               <button type="button" onclick="AnkiSyncJournal.verifyCopy(decodeURIComponent('${syncIdArg}'),true)" class="px-2.5 py-1.5 rounded-lg font-semibold bg-slate-700 border border-slate-600 text-slate-200">Verify archive (read only)</button>
             </div>
-            ${(window.AnkiNative?.available||window.AnkiPCBridge?.available)?`<div id="ankiVersionDetail-${ankiEscapeHtml(deckId)}" class="text-[11px] text-slate-400 pt-2">${ankiEscapeHtml(window.AnkiSyncJournal?.versionLabel?.(deckId)||'Independent archive: paused')}</div>
-              <button type="button" id="ankiVersionToggle-${ankiEscapeHtml(deckId)}" onclick="AnkiSyncJournal.toggleVersionPilot(decodeURIComponent('${syncIdArg}'))" class="mt-1 px-2.5 py-1.5 rounded-lg font-semibold bg-indigo-500/15 border border-indigo-500/40 text-indigo-300" title="Automatic per-deck version publishing. Creates separate immutable versions; never changes the main original archive.">${window.AnkiSyncJournal?.versionPilotEnabled?.(deckId)?'Pause independent publishing':'Resume independent publishing'}</button>`:''}
             <div id="ankiCopyDetail-${ankiEscapeHtml(deckId)}" class="text-[11px] text-slate-400 pt-2">${ankiEscapeHtml(window.AnkiSyncJournal?.copyPresentation(deckId).detail||'')}</div>
             ${`<div class="text-[11px] text-slate-400 pt-2" id="ankiArchiveMirror-${ankiEscapeHtml(deckId)}">${ankiEscapeHtml(window.AnkiSyncJournal?.archiveLabel(deckId)||'Archive publisher: designated desktop')}</div>`}
           </details>`;
@@ -7078,7 +7077,7 @@ const content = await zip.generateAsync({ type: "blob" });
         alert('An older original-file rename is still waiting to synchronize. No further rename was attempted. Export a backup and resolve that pending change first.');
         return;
       }
-      const input=window.prompt(window.AnkiIndependentMode()?'Rename deck across devices. The original named file stays unchanged; future exports use this title.':'Rename deck. The designated desktop publisher will rename the original .apkg after journal verification.',deck.name||'');
+      const input=window.prompt(window.AnkiIndependentMode()?'Rename deck across devices. The original named file stays unchanged; future exports use this title.':'Rename deck across devices. Rebuild the shared .apkg to apply the new filename to the archive.',deck.name||'');
       if(input===null)return;
       const trimmed=input.trim().replace(/\.apkg$/i,'').trim();
       if(!trimmed || trimmed.length>180 || /[\\/:*?"<>|]/.test(trimmed) || /[. ]$/.test(trimmed)){
@@ -7118,7 +7117,7 @@ const content = await zip.generateAsync({ type: "blob" });
         const title=document.getElementById('studyDeckTitle');if(title)title.textContent=trimmed;
       }
       showToast(deck.ankiJournal?.enabled && originalFile
-        ? (window.AnkiIndependentMode()?'Deck title renamed; journal will sync it. Original file unchanged.':'Deck renamed; archive rename queued for the designated desktop publisher.')
+        ? (window.AnkiIndependentMode()?'Deck title renamed; journal will sync it. Original file unchanged.':'Deck title renamed. Rebuild shared .apkg when you need an updated archive.')
         : 'Deck title renamed locally; original .apkg unchanged.');
     }
 
@@ -12266,6 +12265,8 @@ const POLL_MS=5000, FULL_CHECK_MS=15000, MANIFEST_RECHECK_MS=120000, ARCHIVE_RET
 const manifestChecks=new Map(), lastCleanChecks=new Map(), recoveryRetry=new Map(), recoveryJobs=new Map();
 const sourceName=(id,d)=>id===STAR?(d?.ankiRecoveryJournalTag==='starred-recovery-v2-20261125'?'starred-cards-independent-recovery-v2-20261125':'starred-cards-independent'):(d?.ankiEchoRecoveryTag==='critical-care-echo-recovery-v1-20261125'?'critical-care-echo-recovery-v1-20261125':String(d.ankiJournalSource||d.sourceFileName||d.name||'').trim().toLowerCase());
 function keyFor(id,d){
+  // Explicit reset identities have priority over imported archives and legacy matches.
+  if(/^deck-[a-f0-9]{16}$/.test(String(d?.ankiStrictJournalKey||'')))return d.ankiStrictJournalKey;
   if(/^deck-[a-f0-9]{16}$/.test(String(d?.ankiJournal?.key||'')))return d.ankiJournal.key;
   if(/^deck-[a-f0-9]{16}$/.test(String(d?.ankiPortableJournalKey||'')))return d.ankiPortableJournalKey;
   const x=sourceName(id,d);let a=2166136261,b=5381;
@@ -12479,6 +12480,78 @@ async function reviewConflict(id){
   showReadOnlyConflictReport('iCloud journal conflict report',lines);
 }
 function toggleOrReview(id){return hasSyncConflict(id)?reviewConflict(id):activate(id);}
+// A journal reset NEVER deletes or overwrites old cloud files. Create the
+// immutable baseline first, then commit the new identity to local app state.
+// Only an explicit user action can create this new branch; normal joins cannot.
+function newIsolatedKey(){
+  if(!root.crypto?.getRandomValues)throw Error('Secure random IDs are unavailable');
+  const b=new Uint8Array(8);root.crypto.getRandomValues(b);
+  return 'deck-'+Array.from(b,v=>v.toString(16).padStart(2,'0')).join('');
+}
+async function resetJournalIdentity(id){
+  id=String(id);const deck=appState?.decks?.[id];
+  if(!deck||id===STAR)throw Error('Select an ordinary deck.');
+  if(joins.has(id)||jobs.has(id))throw Error('A journal job is active. Retry after it completes.');
+  const t=checkAvailable(),local=clone(current(id)),oldKey=keyFor(id,deck);
+  if(!local.length)throw Error('Cannot reset an empty deck.');
+  // No deletion. No mutation before the new baseline is written and verified.
+  let key,names;
+  for(let i=0;i<5;i++){
+    key=newIsolatedKey();names=await t.list(key);
+    if(Array.isArray(names)&&names.length===0)break;
+    if(i===4)throw Error('Could not allocate a vacant journal identity.');
+  }
+  const device=deviceId();
+  const manifest={format:FORMAT,version:1,key,kind:'ordinary',source:'isolated:'+key,
+    createdBy:device,createdAt:new Date().toISOString(),cards:local};
+  // Write immutable, create-only manifest; verify the exact published bytes.
+  await verifyWrite(t,key,'manifest.json',manifest);
+  const validated=await readManifest(t,key,id);
+  if(!validated||!core.sameCards(validated.cards,local))throw Error('New baseline verification failed. Original deck unchanged.');
+  if(appState.decks[id]!==deck||!core.sameCards(local,current(id)))
+    throw Error('Cards changed during reset. No local sync identity was changed.');
+  const preserved={ankiJournal:deck.ankiJournal,ankiStrictJournalKey:deck.ankiStrictJournalKey,
+    ankiPortableJournalKey:deck.ankiPortableJournalKey,ankiPortableCheckpoint:deck.ankiPortableCheckpoint,
+    ankiJournalSource:deck.ankiJournalSource,ankiJournalManualPause:deck.ankiJournalManualPause,
+    ankiJournalManualPauseV4:deck.ankiJournalManualPauseV4,
+    ankiJournalImportCandidate:deck.ankiJournalImportCandidate,ankiPendingFileRename:deck.ankiPendingFileRename};
+  stopOldSync(id);
+  deck.ankiStrictJournalKey=key;
+  deck.ankiPortableJournalKey=key;
+  deck.ankiPortableCheckpoint=null;
+  deck.ankiJournalSource=manifest.source;
+  deck.ankiJournalImportCandidate=false;
+  deck.ankiPendingFileRename=null;
+  deck.ankiJournal={version:1,enabled:false,key,device,seen:{},shadow:shadowMap(local),
+    pendingEvent:null,pendingShadow:null,conflict:null,createdAt:Date.now()};
+  // Paused until the user explicitly enables it. Prevent autoScan from joining.
+  deck.ankiJournalManualPause=true;deck.ankiJournalManualPauseV4=true;
+  try{await persist(id);}catch(e){Object.assign(deck,preserved);throw e;}
+  initialBlocks.delete(id);retryAt.delete(id);lastCleanChecks.delete(id);
+  status(id,'Fresh journal created and verified · sync paused');refresh(id);
+  return {oldKey,key,cards:local.length,reviews:local.reduce((a,c)=>a+(Number(c?.reviewData?.reviewCount)||0),0)};
+}
+function requestResetJournal(id){
+  id=String(id);const d=appState?.decks?.[id];if(!d)return;
+  const old=document.getElementById('ankiResetJournalOverlay');if(old)old.remove();
+  const overlay=document.createElement('div');overlay.id='ankiResetJournalOverlay';
+  overlay.style.cssText='position:fixed;inset:0;z-index:2147483640;background:rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center;padding:16px';
+  const panel=document.createElement('div');panel.style.cssText='width:min(540px,100%);background:#1e293b;color:#e2e8f0;border:1px solid #64748b;border-radius:14px;padding:22px;max-height:90vh;overflow:auto';
+  const title=document.createElement('h2');title.textContent='Create new sync identity';title.style.cssText='font-size:19px;font-weight:700;margin-bottom:12px';
+  const message=document.createElement('p');message.textContent='Deck: '+d.name+'. This creates a NEW isolated journal from the cards currently on THIS device. The old journal and original .apkg are NOT deleted. Make a separate local .apkg backup first. Other devices must not connect their old deck to this new journal.';message.style.cssText='line-height:1.5;margin-bottom:16px';
+  const note=document.createElement('p');note.textContent='Type RESET to confirm you have saved an independent backup. Sync stays paused afterward.';note.style.cssText='margin-bottom:8px';
+  const input=document.createElement('input');input.type='text';input.placeholder='Type RESET';input.autocomplete='off';input.style.cssText='width:100%;background:#0f172a;border:1px solid #64748b;border-radius:8px;padding:10px;color:white';
+  const result=document.createElement('p');result.style.cssText='margin-top:12px;font-size:13px;white-space:pre-wrap';
+  const controls=document.createElement('div');controls.style.cssText='display:flex;justify-content:flex-end;gap:10px;margin-top:16px';
+  const cancel=document.createElement('button');cancel.textContent='Cancel';cancel.style.cssText='padding:10px 16px;border-radius:8px;background:#475569';cancel.onclick=()=>overlay.remove();
+  const go=document.createElement('button');go.textContent='Create isolated journal';go.disabled=true;go.style.cssText='padding:10px 16px;border-radius:8px;background:#4f46e5;color:white';
+  input.addEventListener('input',()=>{go.disabled=input.value!=='RESET'});
+  go.onclick=async()=>{go.disabled=true;cancel.disabled=true;input.disabled=true;result.textContent='Creating and verifying an immutable baseline…';
+    try{const v=await resetJournalIdentity(id);result.textContent='New isolated journal: '+v.key+'\nCards: '+v.cards+'; reviews: '+v.reviews+'\nSync is PAUSED. Old journal retained.';go.textContent='Done';go.disabled=false;go.onclick=()=>overlay.remove();}
+    catch(e){result.textContent='No reset completed: '+(e?.message||e);cancel.disabled=false;input.disabled=false;go.disabled=false;}};
+  controls.append(cancel,go);panel.append(title,message,note,input,result,controls);overlay.append(panel);document.body.append(overlay);
+}
+
 
 async function persist(id){
   persisting.add(id);
@@ -12659,13 +12732,16 @@ async function activate(id,automatic=false){
         if(previous.pendingEvent || diff(previous.shadow,local).length)throw Error('Existing journal not downloaded yet; pending changes retained');
       }
       if(previous?.pendingEvent)throw Error('Pending changes belong to another device; local copy retained');
+      // A deliberate reset is an isolated journal branch: NEVER search the
+      // legacy catalog by card IDs or fall back to an older imported identity.
+      const strictBranch=/^deck-[a-f0-9]{16}$/.test(String(deck.ankiStrictJournalKey||''));
       let keys=[originalKey];
       // Known legacy Echo journals: only a complete card/history match can join.
       const echo=id!==STAR&&/critical.?care.?echocardiography/i.test(String(deck.name||'')+' '+String(deck.sourceFileName||''));
-      if(echo)keys.push('deck-7506437be968f62b','deck-53bc341f80e0e5cf','deck-4de629d52bff6b87','deck-ffad69b253f07714','deck-565a85308157d172');
+      if(echo&&!strictBranch)keys.push('deck-7506437be968f62b','deck-53bc341f80e0e5cf','deck-4de629d52bff6b87','deck-ffad69b253f07714','deck-565a85308157d172');
       // Discover renamed legacy journals on the desktop bridge. Only compare
       // manifests of the same kind with overlapping stable card IDs.
-      if(t.catalog){const catalog=await t.catalog();if(!Array.isArray(catalog))throw Error('Journal catalog unavailable');
+      if(t.catalog&&!strictBranch){const catalog=await t.catalog();if(!Array.isArray(catalog))throw Error('Journal catalog unavailable');
         const ids=new Set(local.map(c=>String(c.id)));
         for(const entry of catalog){if(entry.kind===(id===STAR?'starred':'ordinary')&&entry.cardIds?.some(c=>ids.has(String(c))))keys.push(entry.key);}}
       keys=[...new Set(keys)];let matches=[],found=false,hasEventsWithoutManifest=false;
@@ -12689,6 +12765,7 @@ async function activate(id,automatic=false){
       if(matches.length>1 && deck.ankiPortableJournalKey){const exact=matches.filter(x=>x.key===deck.ankiPortableJournalKey);if(exact.length===1)matches=exact;}
       if(matches.length>1)throw Error('Multiple matching journal histories; local copy retained');
       if(!matches.length){
+        if(strictBranch)throw Error('This reset journal has not arrived or differs from the verified baseline. No other journal will be substituted.');
         if(found) {status(id,'INITIAL CONFLICT: local cards do not match a verified journal checkpoint; progress retained');return;}
         if(hasEventsWithoutManifest||previous||deck.ankiPortableJournalKey||deck.ankiEchoRecoveryTag||deck.ankiRecoveryJournalTag||deck.ankiJournalManualPause||echo)
           throw Error('Existing journal is not available; retrying without creating a replacement');
@@ -12826,8 +12903,7 @@ async function publishLocal(t,id,state){
     delete appState.decks[id].ankiPendingFileRename;
   await persist(id);
 }
-async function downloadRemote(t,id,state){
-  const names=pendingList(await t.list(state.key));
+async function downloadRemote(t,id,state,names){
   const unseen=[];
   for(const n of names){
     const m=/^(device-[a-f0-9]{32})-([0-9]{10})\.json$/.exec(n);
@@ -12889,22 +12965,22 @@ async function downloadRemote(t,id,state){
 // archives are checkpoints, never the authority for newer concurrent changes.
 const archiveBusy=new Set(), archiveRetry=new Map(), archiveReports=new Map(),archiveVerified=new Map();
 // Read-only archive checkpoint verification. Never publishes, renames, imports or repairs.
-const copyChecks=new Map();let copyJob=null,copyNext=0;
-const COPY_RECHECK=300000,COPY_RETRY=30000,COPY_SETTLE=12000;
+const copyChecks=new Map();let copyJob=null;
+const COPY_RECHECK=300000,COPY_RETRY=30000;
 function copySig(d){return JSON.stringify([d?.ankiJournal?.key,d?.ankiJournal?.seen,d?.name,d?.sourceFileName]);}
 function copyClean(id,d){return !!(d?.ankiJournal?.enabled&&!d.ankiJournal.conflict&&!d.ankiJournal.pendingEvent&&!d.ankiPendingFileRename&&/^Up To Date/.test(label(id)));}
 function copyPresentation(id){
   const d=appState?.decks?.[id],v=copyChecks.get(String(id));
   if(!d?.ankiJournal?.enabled)return {text:'Archive check: journal disabled',detail:'Enable the existing journal to compare checkpoints.',level:'off'};
   if(!copyClean(id,d))return {text:'Archive check: journal pending',detail:'Local journal must be clean before comparison.',level:'waiting'};
-  if(!v||v.sig!==copySig(d))return {text:'Archive check pending',detail:'Waiting to read the current iCloud archive.',level:'waiting'};
-  if(v.level==='ok'&&Date.now()-v.checked>COPY_RECHECK)return {text:'Archive recheck pending',detail:'Last verified: '+new Date(v.checked).toLocaleString(),level:'waiting'};
+  if(!v||v.sig!==copySig(d))return {text:'Archive verification available on demand',detail:'Use Verify archive to compare the saved .apkg with this deck.',level:'waiting'};
+  if(v.level==='ok'&&Date.now()-v.checked>COPY_RECHECK)return {text:'Archive verification available on demand',detail:'Last verified: '+new Date(v.checked).toLocaleString(),level:'waiting'};
   return v;
 }
 // Display only. Never authorizes, initiates, or changes a sync operation.
 // Active Session coordination is advisory only. Immutable card journals remain authoritative.
 const SESSION_FORMAT='AnkiSyncActiveSession', sessionPattern=/^session-(device-[a-f0-9]{32})\.json$/;
-const sessions=new Map(),sessionArchiveDue=new Set();let sessionActive=null,sessionBusy=false,sessionTimer=null,sessionCap=null,sessionNativeName="iPad/iPhone";
+const sessions=new Map();let sessionActive=null,sessionBusy=false,sessionTimer=null,sessionCap=null,sessionNativeName="iPad/iPhone";
 const sessionDeviceOK=x=>/^device-[a-f0-9]{32}$/.test(x||'');
 const sessionName=()=>root.AnkiNative?.available?sessionNativeName:root.AnkiPCBridge?.platform||'another device';
 function sessionStorageKey(id){return 'AnkiSync-Session-v1:'+appState.decks[id]?.ankiJournal?.key;}
@@ -12948,8 +13024,8 @@ async function sessionCheck(id){const d=appState.decks[id],st=d?.ankiJournal;if(
     if(incoming.length||s.request||sessionPending(id)){lastCleanChecks.delete(id);await sync(id);}
     if(appState.decks[id]!==d||d.ankiJournal!==st||!enabled(id))return;
     let pending=sessionPending(id),clean=!pending&&/^Up To Date/.test(label(id));
-    if(clean&&incoming.length){for(const p of incoming)s.acks[p.device]={id:p.request.id,seen:clone(st.seen)};for(const peer of Object.keys(s.acks))if(!peers.some(p=>p.device===peer))delete s.acks[peer];sessionPersist(id,s);sessionArchiveDue.add(id);}
-    if(s.request&&s.request.targets.every(target=>{const p=peers.find(x=>x.device===target),ack=p?.acks?.[dev];return p&&ack?.id===s.request.id&&sessionCovers(st.seen,ack.seen);})){s.request=null;sessionPersist(id,s);sessionArchiveDue.add(id);}
+    if(clean&&incoming.length){for(const p of incoming)s.acks[p.device]={id:p.request.id,seen:clone(st.seen)};for(const peer of Object.keys(s.acks))if(!peers.some(p=>p.device===peer))delete s.acks[peer];sessionPersist(id,s);}
+    if(s.request&&s.request.targets.every(target=>{const p=peers.find(x=>x.device===target),ack=p?.acks?.[dev];return p&&ack?.id===s.request.id&&sessionCovers(st.seen,ack.seen);})){s.request=null;sessionPersist(id,s);}
     // Keep only one small, replaceable advisory record per device/deck. No card data in this record.
     const record={format:SESSION_FORMAT,version:1,key,device:dev,name:sessionName(),active:sessionActive===id&&document.visibilityState==='visible',pending,seen:clone(st.seen),request:s.request,acks:s.acks};
     const signature=JSON.stringify(record);if(signature!==s.lastSignature||(record.active&&now-s.lastWrite>=20000)){
@@ -12960,66 +13036,15 @@ async function sessionCheck(id){const d=appState.decks[id],st=d?.ankiJournal;if(
 }
 async function sessionTick(){if(sessionBusy||!stateReady()||document.visibilityState!=='visible')return;sessionBusy=true;try{if(!await sessionSupported()){if(sessionActive&&enabled(sessionActive)){sessionState(sessionActive).error=true;sessionBanner();}return;}const ids=Object.keys(appState.decks).filter(enabled);if(sessionActive){const i=ids.indexOf(sessionActive);if(i>=0)ids.unshift(...ids.splice(i,1));}for(const id of ids)await sessionCheck(id);}finally{sessionBusy=false;}}
 function sessionReady(){if(sessionTimer)return;sessionTimer=setInterval(()=>void sessionTick(),5000);root.addEventListener('online',()=>void sessionTick());document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){if(sessionActive)sessionFlush(sessionActive);}else void sessionTick();});root.addEventListener('pagehide',()=>{if(sessionActive)sessionFlush(sessionActive);});void sessionTick();}
-function sessionPresentation(id,journal,archive,combined,reason,flags){const v=(level,text,reason)=>({...combined,level,text,reason});if(flags.conflict||/storage error|storage could not/i.test(reason))return v('bad','Action required',reason);if(flags.offline)return v('waiting','Offline', 'Working from the local copy. Changes upload when connected.');if(!flags.enabled)return v('waiting','Local copy',reason);if(journal.level==='bad'||(combined.level==='bad'&&journal.level!=='ok'))return v('bad','Action required',reason);const n=sessionNotice(id);if(n)return v(n.level,n.text,n.reason);if(journal.level!=='ok'||!flags.clean)return v('checking',/uploading|unsynced|local edits/i.test(journal.detail)?'Saving changes…':'Checking for changes…',reason);if(archive.level==='bad'||archive.level==='off')return v('waiting','Cards saved · backup needs attention',reason);if(archive.level!=='ok')return v('checking','Cards saved · backup pending','Latest journal checked here. Deck archive updates automatically.');return v('ok','Saved','Latest available changes and deck archive verified here.');}
-
-function combinedStatusView(journal,archive,flags){
-  const detail=journal.detail+' · '+archive.text+' · '+archive.detail;
-  const view=(level,text,reason)=>({level,text,detail:reason+' · '+detail});
-  const bad=reason=>view('bad','NOT SYNCHRONIZING',reason);
-  const pending=reason=>view('waiting','SYNCHRONIZING',reason);
-  if(journal.level==='bad'||flags.conflict)return bad('Journal needs attention');
-  if(!flags.enabled||journal.level==='off')return bad('Journal is not enabled on this device');
-  if(flags.offline)return bad('Device reports no network connection');
-  if(/^iCloud changes held safely:/i.test(journal.detail)&&
-     !/waiting|retry|not available|timeout|timed out|network|offline|download|temporar/i.test(journal.detail))return bad('Journal check stopped safely');
-  if(journal.level!=='ok'||!flags.clean)return pending('Journal changes or checks pending');
-  if(archive.level==='bad'||archive.level==='off')return bad('Archive verification needs attention');
-  if(/^Archive check: no main-folder source/i.test(archive.text))return bad('Original archive not linked in main Anki folder');
-  if(/^Archive not verified/i.test(archive.text)&&
-     !/Local changes|not uniquely available|waiting|retrying|timed out|timeout|network|offline|download|temporar|failed to fetch/i.test(archive.detail.replace(/ · automatic retry; no files changed$/, '')))return bad('Archive verification stopped safely');
-  if(archive.level!=='ok')return pending('Archive publication, delivery or verification pending');
-  return view('ok','UP TO DATE','Journal and physical archive verified on this device; other devices may still be catching up');
-}
-function plainSyncReason(journal,archive,combined,version,flags={}){
-  const j=String(journal.detail||''), a=String(archive.text||'')+' '+String(archive.detail||''), v=String(version||'');
-  const both=j+' '+a+' '+v;
-  if(flags.conflict||/^(INITIAL CONFLICT|CONFLICT)/i.test(j))return 'Conflicting edits need review. Neither version will be overwritten.';
-  if(/local browser save not verified|storage failed|storage error/i.test(j))return 'Local storage could not save your changes. Make a backup before closing.';
-  if(flags.offline)return 'No internet connection. Sync resumes when you reconnect.';
-  if(flags.paused)return 'Automatic sync is paused. Resume it in More Tools.';
-  if(combined.level==='ok'){
-    if(/retirement pending/i.test(v))return 'Cards and archive verified here. Older backup cleanup will retry.';
-    return 'Cards and archive verified on this device.';
-  }
-  if(/permission|not authorized|authoriz|connect the icloud|connect.*folder|no authorized|bridge.*unavailable|bridge.*not running|access expired/i.test(both))return 'iCloud access is unavailable. Check your folder connection or launcher.';
-  if(/invalid manifest|manifest.*(?:differ|conflict|invalid|mismatch)|(?:checksum|SHA-256|fingerprints|review metadata).*?(?:differ|invalid|mismatch|fail)|checkpoints diverge/i.test(j+' '+a+' '+v))return 'File verification found a mismatch. Open troubleshooting before retrying.';
-  if(/manifest.*(?:unavailable|not available|waiting|missing)|previously seen journal event|incomplete icloud event|journal delivery pending|visible journal filenames/i.test(j+' '+a))return 'Waiting for iCloud to deliver the remaining journal files.';
-  if(!flags.enabled)return 'Waiting to connect this deck to its iCloud journal.';
-  if(/waiting for the card editor|waiting for editor/i.test(j))return 'Finish editing to resume synchronization.';
-  if(/uploading|local edits pending|unsynced changes/i.test(j))return 'Saving your latest changes to the iCloud journal.';
-  if(journal.level!=='ok'){
-    if(/timeout|timed out|network|offline|download|retry|waiting|not available|temporar/i.test(j)&&combined.level!=='bad')return 'Waiting for iCloud. Another check will run automatically.';
-    if(combined.level==='bad')return 'Journal check stopped safely. Open troubleshooting for the reason.';
-    return 'Checking for new card and review changes.';
-  }
-  if(/64 MiB|size limit|too large|exceeds.*limit/i.test(v))return 'This archive exceeds the automatic size limit. Use Export Latest for a copy.';
-  if(/version limit reached/i.test(v))return 'Archive version limit reached. Check recovery tools before continuing.';
-  if(/held safely/i.test(v)&&combined.level!=='ok')return 'Archive creation stopped safely. See troubleshooting for the reason.';
-  if(combined.level==='bad')return 'Archive verification stopped safely. Open troubleshooting for the reason.';
-  if(/archive ahead|newer journal events/i.test(a))return 'Waiting for this device to receive newer journal changes.';
-  if(/building verified version/i.test(v))return 'Creating and verifying the latest deck archive.';
-  if(/verifying journal/i.test(v))return 'Checking the journal before creating an archive.';
-  if(/checking archive copy|reading the physical/i.test(a))return 'Checking the saved deck archive.';
-  if(flags.versionPaused)return 'Cards checked. Archive creation is paused on this device.';
-  if(/older checkpoint|newer changes|next check in|stable checkpoint/i.test(a+' '+v))return 'Cards checked. Waiting for an updated archive; this is automatic.';
-  return 'Cards checked. Waiting for archive verification.';
-}
 function combinedPresentation(id){
-  const d=appState?.decks?.[id];
-  const journal=presentation(id),archive=copyPresentation(id);
-  const flags={enabled:enabled(id),conflict:!!d?.ankiJournal?.conflict,clean:copyClean(id,d),offline:root.navigator?.onLine===false};
-  const combined=combinedStatusView(journal,archive,flags);
-  return sessionPresentation(id,journal,archive,combined,plainSyncReason(journal,archive,combined,versionLabel(id),{...flags,paused:!!d?.ankiJournalManualPauseV4&&!flags.enabled,versionPaused:!versionPilotEnabled(id)}),flags);
+  const d=appState?.decks?.[id], journal=presentation(id);
+  const view=(level,text,reason)=>({level,text,reason});
+  if(d?.ankiJournal?.conflict||journal.level==='bad')return view('bad','Action required',journal.detail);
+  if(root.navigator?.onLine===false)return view('waiting','Offline','Using the local deck. Changes upload when connected.');
+  if(!enabled(id))return view('waiting','Local copy',journal.detail);
+  const notice=sessionNotice(id);if(notice)return view(notice.level,notice.text,notice.reason);
+  if(journal.level!=='ok'||!copyClean(id,d))return view('checking','Checking for changes…',journal.detail);
+  return view('ok','Up to date','Latest available card and review changes checked on this device. Deck exports are available on demand.');
 }
 function paintCombined(id){
   const el=document.getElementById('ankiCombinedSyncState-'+String(id));if(!el)return;
@@ -13093,52 +13118,12 @@ async function verifyCopy(id,manual=false){
     }
     const detail=result.detail+' · '+(compact?'Compact v1':'Legacy')+' · '+(blob.size/1048576).toFixed(2)+' MiB · checked '+new Date().toLocaleTimeString();
     setCopy(id,sig,result.level,result.text,detail,result.level==='ok'?COPY_RECHECK:COPY_RETRY);
-  }catch(e){setCopy(id,sig,'waiting',root.AnkiIndependentMode()?'Waiting for a verified independent archive':'Archive not verified',String(e?.message||e)+' · automatic retry; no files changed',COPY_RETRY);}
-  finally{copyJob=null;copyNext=Date.now()+5000;}
+  }catch(e){setCopy(id,sig,'waiting',root.AnkiIndependentMode()?'Waiting for a verified independent archive':'Archive not verified',String(e?.message||e)+' · use Verify archive to try again',COPY_RETRY);}
+  finally{copyJob=null;}
 }
-function tickCopy(){
-  if(!stateReady())return;
-  const ids=Object.keys(appState.decks);for(const id of ids)if(document.getElementById('ankiCopyState-'+id))paintCopy(id);
-  if(versionJob||copyJob||Date.now()<copyNext||document.visibilityState!=='visible'||document.getElementById('view-decks')?.classList.contains('hidden')||document.getElementById('studyEditMode')?.offsetParent||document.getElementById('quickAddModal')?.offsetParent)return;
-  const now=Date.now();for(const id of ids){const d=appState.decks[id],v=copyChecks.get(id);if(!document.getElementById('ankiCopyState-'+id)||!copyClean(id,d))continue;
-    const sig=copySig(d);if(v?.sig!==sig){setCopy(id,sig,'waiting','Archive check pending','Waiting briefly for archive verification and iCloud delivery.',COPY_SETTLE);continue;}
-    if(v.next<=now&&!jobs.has(id)&&!archiveBusy.size&&!recoveryJobs.size){void verifyCopy(id);break;}
-  }
-}
-
-// Independent version publishing: the shared journal remains the authority, and the
-// existing desktop continues to own the canonical named archive. Versions
-// are never automatically imported or replaced. A native retention bridge may
-// retire old versions from the active folder only after verified local backup.
-const versionStates=new Map();let versionJob=null,versionCapability=null,versionCapabilityBusy=false,versionCapabilityRetry=0,versionCursor=0;
-const VERSION_QUIET=60000,VERSION_RETRY=60000,VERSION_MIN_GAP=60000;
-function versionPilotKey(id){const k=appState?.decks?.[id]?.ankiJournal?.key;return /^deck-[a-f0-9]{16}$/.test(k||'')?'AnkiSync-VersionPilot-v1:'+k:null;}
-function versionPilotEnabled(id){try{const k=versionPilotKey(id);return !!k&&localStorage.getItem(k)!=='0';}catch(_){return false;}}
-function versionLabel(id){if(!versionPilotEnabled(id))return 'Independent archive: paused';return versionStates.get(String(id))?.message||'Independent archive: waiting for journal';}
-function toggleVersionPilot(id){
-  id=String(id);const key=versionPilotKey(id);
-  if(!key||!versionWriter()||!versionCapability){showToast('Independent archive publication requires a compatible bridge and an enabled journal.');return;}
-  try{
-    const next=versionPilotEnabled(id)?'0':'1';
-    localStorage.setItem(key,next);
-    if(localStorage.getItem(key)!==next)throw Error('Pilot preference not persisted');
-    const v=versionStates.get(id)||{};v.sig=null;v.since=Date.now();v.next=0;v.limit=false;versionStates.set(id,v);
-    versionReport(id,v,next==='1'?'Independent archive: waiting for stable checkpoint':'Independent archive: paused');
-    const el=document.getElementById('ankiVersionToggle-'+id);if(el)el.textContent=next==='1'?'Pause independent publishing':'Resume independent publishing';
-    showToast(next==='1'?'Independent archive publishing enabled for this deck. Original files unchanged.':'Independent archive publishing paused. Existing versions kept.');
-  }catch(e){showToast('Independent archive pilot preference could not be saved: '+e.message);}
-}
-function versionReport(id,state,message){state.message=message;const el=document.getElementById('ankiVersionDetail-'+id);if(el&&el.textContent!==message)el.textContent=message;paintCombined(id);}
-function versionWriter(){
-  if(root.AnkiNative?.available&&root.AnkiNative.versionCapabilities)return root.AnkiNative;
-  if(!root.AnkiPCBridge?.available)return null;
-  return {versionCapabilities:async()=> (await archiveReq('version/capabilities',{})).json(),
-    versionList:async(key,device)=> (await archiveReq('version/list',{key,device})).json(),
-    versionRead:async(key,device,name)=> (await archiveReq('version/read',{key,device,name})).blob(),
-    versionWrite:async(key,device,checkpoint,sha256,blob)=> (await archiveReq('version/write',{key,device,checkpoint,sha256},blob,{'Content-Type':'application/octet-stream'})).json()};
-}
+// Exports and read-only verification can inspect existing independent archives.
+let versionJob=null;
 function versionSourceOK(deck){const name=deck?.sourceFileName,path=String(deck?.sourceFilePath||name||'').replace(/\\/g,'/').replace(/^Anki\//,'');return validArchiveName(name)&&path===name;}
-function versionAllowed(id,deck){return !!(versionPilotEnabled(id)&&root.navigator?.onLine!==false&&document.visibilityState==='visible'&&copyClean(id,deck)&&deck?.cards?.length&&versionSourceOK(deck)&&!jobs.has(id)&&!archiveBusy.size&&!recoveryJobs.size&&!diff(deck.ankiJournal.shadow,current(id)).length);}
 // Cross-device archive discovery: the journal remains authoritative.
 async function versionCheckpoint(deck,local,seen){return archiveSHA(new Blob([core.canonical({key:deck.ankiJournal.key,seen,title:deck.name,sourceName:deck.sourceFileName,cards:local})]));}
 async function verifyVersionZip(zip,id,deck,state,local,history,name,checkpoint,device=state.device){
@@ -13241,71 +13226,8 @@ async function exportLatest(id){
   finally{versionJob=null;}
 }
 
-async function publishVersion(id,v){
-  const deck=appState.decks[id],state=deck.ankiJournal,local=clone(current(id)),name=deck.sourceFileName,title=deck.name;
-  const seen=clone(state.seen),sig=copySig(deck),native=versionWriter();
-  const stable=()=>deck===appState.decks[id]&&state===deck.ankiJournal&&copySig(deck)===sig&&versionAllowed(id,deck)&&equivalentCards(local,current(id))&&core.canonical(seen)===core.canonical(state.seen);
-  versionJob=id;v.next=Date.now()+VERSION_RETRY;versionReport(id,v,'Independent archive: verifying journal…');
-  try{
-    const t=checkAvailable(),manifest=await readManifest(t,state.key,id);if(!manifest)throw Error('Canonical journal manifest unavailable');
-    const history=await replay(t,state.key,id,manifest,local,true);
-    if(!history.match||!equivalentCards(history.cards,local)||!archiveVector(history.seen,seen)||!stable())throw Error('Entire visible journal is not settled');
-    const checkpoint=await versionCheckpoint(deck,local,seen),prefix='checkpoint-'+checkpoint+'-';
-    const peer=await discoverVersion(id,deck,state,local,history,t);
-    if(peer&&stable()){v.savedSig=sig;versionReport(id,v,peer.text+' · '+peer.detail);setCopy(id,sig,'ok',peer.text,peer.detail,COPY_RECHECK);return;}
-    if(!stable())throw Error('Journal changed during discovery');
-    const names=await native.versionList(state.key,state.device);
-    if(!Array.isArray(names)||names.some(n=>!/^checkpoint-[a-f0-9]{64}-[a-f0-9]{64}\.apkg$/.test(n)))throw Error('Invalid version inventory');
-    const existing=names.filter(n=>n.startsWith(prefix));
-    if(existing.length){
-      // Never replace an existing version, even if it cannot be verified.
-      const existingName=existing[0],file=await native.versionRead(state.key,state.device,existingName);
-      if(file.size>versionCapability.maxBytes||await archiveSHA(file)!==existingName.slice(-69,-5))throw Error('Existing version SHA-256 differs');
-      const zip=await ankiValidateZipBlob(file);await verifyVersionZip(zip,id,deck,state,local,history,name,checkpoint);
-      if(!stable()||!archiveVector(history.names,pendingList(await t.list(state.key))))throw Error('Journal changed while checking version');
-      v.savedSig=sig;versionReport(id,v,'Independent archive: verified existing version · '+(file.size/1048576).toFixed(2)+' MiB');return;
-    }
-    if(names.length>=versionCapability.maxVersions&&versionCapability.retention!=='local-backup-v1'){v.limit=true;throw Error('Version limit reached; update native bridge for verified local retention. All existing versions preserved');}
-    if(!stable())throw Error('New edits arrived before version build');
-    versionReport(id,v,'Independent archive: building verified version…');
-    const built=await saveAllDecksToFile(id,{buildOnly:true,exportFilename:name,journalHistory:{manifest:history.manifest,events:history.events,seen:history.seen}});
-    if(!built?.blob||!stable())throw Error('Deck changed during archive generation');
-    const zip=await ankiValidateZipBlob(built.blob);
-    zip.file('ankisync-archive-publish.json',JSON.stringify({format:'AnkiSyncSharedArchive',version:1,deckKey:state.key,sourceName:name,title,device:state.device,seen:history.seen,cards:local.length,publishedAt:new Date().toISOString()}));
-    zip.file('ankisync-version.json',JSON.stringify({format:'AnkiSyncImmutableVersion',version:1,deckKey:state.key,device:state.device,checkpoint,originalName:name}));
-    // Text-only or small decks may not benefit from compaction. Preserve their full package.
-    await AnkiSyncCompact.compact(zip);
-    const output=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:3}});
-    if(output.size>versionCapability.maxBytes)throw Error('Archive exceeds 64 MiB limit');
-    const expanded=await ankiValidateZipBlob(output);await verifyVersionZip(expanded,id,deck,state,local,history,name,checkpoint);
-    const digest=await archiveSHA(output);
-    if(!stable()||!archiveVector(history.names,pendingList(await t.list(state.key))))throw Error('Journal changed before version write');
-    const result=await native.versionWrite(state.key,state.device,checkpoint,digest,output);
-    if(result?.sha256!==digest||result?.name!==prefix+digest+'.apkg'||result?.size!==output.size)throw Error('Version readback verification failed');
-    v.lastWrite=Date.now();const afterWrite=await t.list(state.key);if(stable()&&archiveVector(history.names,pendingList(afterWrite))){v.savedSig=sig;setCopy(id,sig,'ok','Independent archive matches local journal','New version saved and SHA-256 verified on this device · original named archive may still be older',COPY_RECHECK);}
-    versionReport(id,v,'Independent archive: saved and SHA-256 verified · '+(output.size/1048576).toFixed(2)+' MiB · '+new Date().toLocaleTimeString()+(result.retired?' · '+result.retired+' older version(s) backed up locally':'')+(result.retirementWarning?' · retirement pending: '+result.retirementWarning:''));
-  }catch(e){versionReport(id,v,'Independent archive: held safely · '+String(e?.message||e));console.warn('Archive version:',e);}
-  finally{versionJob=null;}
-}
-function tickVersion(){
-  const writer=versionWriter();if(!writer||!stateReady()||document.visibilityState!=='visible')return;
-  if(!versionCapability&&!versionCapabilityBusy&&Date.now()>=versionCapabilityRetry){versionCapabilityBusy=true;versionCapabilityRetry=Date.now()+60000;writer.versionCapabilities().then(c=>{versionCapability=c?.format===1&&c.maxBytes===64*1024*1024&&c.maxVersions===5?c:null;}).catch(()=>{versionCapability=null;}).finally(()=>{versionCapabilityBusy=false;});return;}
-  if(!versionCapability||versionJob||copyJob||archiveBusy.size||recoveryJobs.size||document.getElementById('studyEditMode')?.offsetParent||document.getElementById('quickAddModal')?.offsetParent)return;
-  const now=Date.now(),entries=Object.entries(appState.decks);for(let i=0;i<entries.length;i++){const index=(versionCursor+i)%entries.length,[id,deck]=entries[index];
-    if(!versionPilotEnabled(id))continue;
-    let v=versionStates.get(id);if(!v){v={sig:null,since:now,next:0,lastWrite:0};versionStates.set(id,v);}
-    if(!copyClean(id,deck)||!deck.cards?.length||!versionSourceOK(deck)){v.sig=null;v.since=now;continue;}
-    const sig=copySig(deck);if(v.sig!==sig){v.sig=sig;v.since=now;v.next=0;v.limit=false;versionReport(id,v,'Independent archive: waiting for stable checkpoint');}
-    if(v.savedSig===sig&&copyPresentation(id).level==='ok'){sessionArchiveDue.delete(id);continue;}
-    if(v.limit||!versionAllowed(id,deck))continue;
-    const requested=sessionArchiveDue.has(id);const delay=Math.max(requested?0:v.since+VERSION_QUIET,v.next,requested?0:(v.lastWrite||0)+VERSION_MIN_GAP)-now;
-    if(delay>0){versionReport(id,v,'Independent archive: next check in '+Math.ceil(delay/1000)+'s');continue;}
-    if(copyPresentation(id).level==='ok'){sessionArchiveDue.delete(id);versionReport(id,v,'Independent archive: current archive verified; no extra version needed');v.next=now+30000;continue;}
-    versionCursor=(index+1)%entries.length;sessionArchiveDue.delete(id);void publishVersion(id,v);break;
-  }
-}
 function archiveLabel(id){if(root.AnkiIndependentMode())return 'Independent mode · original named archive not automatically changed';return archiveReports.get(String(id))||'Archive publisher: designated desktop';}
-function archiveSummary(id){const m=archiveLabel(id);return /^Archive verified/.test(m)?'Archive verified on PC':/^Archive: building/.test(m)?'Archive updating…': 'Archive pending';}
+function archiveSummary(id){const m=archiveLabel(id);return /^Archive verified/.test(m)?'Archive verified on PC':/^Archive: building/.test(m)?'Archive updating…': 'Archive available on demand';}
 function archiveReport(id,msg){archiveReports.set(String(id),msg);const el=document.getElementById('ankiArchiveMirror-'+id);if(el)el.textContent=msg;const compact=document.getElementById('ankiArchiveSummary-'+id);if(compact){compact.textContent=archiveSummary(id);compact.title=msg;}}
 const archiveSHA=async blob=>Array.from(new Uint8Array(await root.crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
 const archiveVector=(a,b)=>h(a||{})===h(b||{});
@@ -13455,6 +13377,7 @@ async function recoverMissingManifest(t,key,id){
   recoveryJobs.set(key,task);try{return await task;}finally{recoveryJobs.delete(key);}
 }
 async function publishArchive(id,manual=false){
+  if(!manual)return;
   if(root.AnkiIndependentMode()){if(manual)showToast('Independent mode: original archive is protected.');return;}
   id=String(id);if(!root.AnkiPCBridge?.hybridPublisher||(id===STAR&&!root.AnkiPCBridge?.starredPublisher)){if(manual)archiveReport(id,'Archive is published only on the designated desktop with compatible bridge');return;}
   if(versionJob||archiveBusy.size||jobs.has(id)||(!manual&&(archiveRetry.get(id)||0)>Date.now()))return;
@@ -13566,7 +13489,9 @@ async function sync(id,manual=false){
     if(keyFor(id,deck)!==state.key||deviceId()!==state.device)throw Error('Deck identity or device identity changed; sync stopped.');
     const names=await t.list(state.key);
     if(!await ensureManifest(t,state.key,id,names))throw Error('The shared journal manifest is not available; retrying automatically.');
-    const listing=new Set(pendingList(await t.list(state.key)));
+    // A recovery can introduce a manifest and its history after the original listing.
+    const eventNames=pendingList(names.includes('manifest.json')?names:await t.list(state.key));
+    const listing=new Set(eventNames);
     const listingSig=JSON.stringify([...listing]), clean=lastCleanChecks.get(id);
     const sig=JSON.stringify([state.key,state.seen,deck.name,deck.sourceFileName]);
     // Poll names every 5s; periodically perform a full content check even if a
@@ -13574,16 +13499,12 @@ async function sync(id,manual=false){
     if(!manual && clean?.state===state && clean.listing===listingSig && clean.signature===sig &&
         Date.now()-clean.at<FULL_CHECK_MS && !state.pendingEvent&&!deck.ankiPendingFileRename&&
         !timers.has(id)&&/^Up To Date/.test(label(id))){
-      if(root.AnkiPCBridge?.hybridPublisher&&(id!==STAR||root.AnkiPCBridge?.starredPublisher))setTimeout(()=>void publishArchive(id),0);
       return;
     }
     lastCleanChecks.delete(id);
     for(const [dev,seq] of Object.entries(state.seen||{}))if(seq>0&&!listing.has(dev+'-'+pad(seq)+'.json'))throw Error('Waiting for a previously seen journal event to download');
-    if(state.pendingEvent){
-      // The local change may have reached iCloud before the app was suspended.
-      await publishLocal(t,id,state);
-    }else await publishLocal(t,id,state);
-    const result=await downloadRemote(t,id,state);
+    await publishLocal(t,id,state);
+    const result=await downloadRemote(t,id,state,eventNames);
     const localPending=diff(state.shadow,current(id)).length||state.pendingEvent||deck.ankiPendingFileRename;
     status(id,result.remaining?'Waiting for '+result.remaining+' incomplete iCloud event(s)':localPending?'Local edits pending · uploading soon':
       'Up To Date · '+new Date().toLocaleTimeString()+(result.processed?' · '+result.processed+' change(s) received':''));
@@ -13594,10 +13515,6 @@ async function sync(id,manual=false){
       // are safe to skip; a local publish or remote arrival triggers another pass.
       if([...listing].every(n=>{const m=/^(device-[a-f0-9]{32})-([0-9]{10})\.json$/.exec(n);return m&&Number(m[2])<=(state.seen[m[1]]||0);}))
         lastCleanChecks.set(id,{state,listing:listingSig,signature:finalSig,at:Date.now()});
-      if(root.AnkiPCBridge?.hybridPublisher&&(id!==STAR||root.AnkiPCBridge?.starredPublisher)){
-        if(archiveVerified.get(id)?.signature!==finalSig&&!archiveBusy.has(id))archiveReport(id,'Archive pending · new journal checkpoint');
-        setTimeout(()=>void publishArchive(id),0);
-      }
     }
   })().catch(e=>{status(id,'iCloud changes held safely: '+(e.message||e));if(manual)showToast('Sync stopped safely. See the deck status for the reason.',true);
     console.error('AnkiSync journal sync:',e);
@@ -13608,7 +13525,6 @@ function dirty(id){if(!enabled(id)||persisting.has(id))return;
   lastCleanChecks.delete(String(id));
   const st=appState.decks[id].ankiJournal;if(!st.pendingEvent&&!appState.decks[id].ankiPendingFileRename&&!diff(st.shadow,current(id)).length)return;
   status(id,'Unsynced changes pending · uploading soon');
-  if(root.AnkiPCBridge?.hybridPublisher&&(id!==STAR||root.AnkiPCBridge?.starredPublisher)&&!archiveBusy.has(String(id)))archiveReport(String(id),'Archive pending · local changes');
   clearTimeout(timers.get(id));syncPendingUntil.set(String(id),Date.now()+1800);
   timers.set(id,setTimeout(()=>{timers.delete(id);syncPendingUntil.delete(String(id));void sync(id,false);},1800));
 }
@@ -13619,7 +13535,7 @@ function countdownLabel(id){
   const next=pending || nextJournalPollAt;
   if(!next)return 'Waiting for journal schedule';
   return (pending?'Next change upload attempt':'Next journal check')+' in '+Math.max(0,Math.ceil((next-Date.now())/1000))+'s · '+
-    (root.AnkiIndependentMode()?'independent archives are verified automatically':'archive updates are handled by the designated desktop publisher');
+    'Full deck backups are available on demand';
 }
 function paintCountdowns(){
   document.querySelectorAll('.anki-journal-countdown[data-journal-id]').forEach(el=>{
@@ -13628,8 +13544,7 @@ function paintCountdowns(){
   // Refresh only the explanatory text/colour as time and network state change.
   document.querySelectorAll('[id^="ankiPlainSync-"]').forEach(el=>paintCombined(el.id.slice('ankiPlainSync-'.length)));
   root.AnkiSharedArchive?.paintCountdowns?.();
-  tickCopy();
-  tickVersion();
+  document.querySelectorAll('[id^="ankiCopyState-"]').forEach(el=>paintCopy(el.id.slice('ankiCopyState-'.length)));
 }
 
 function onReady(){
@@ -13781,9 +13696,9 @@ async function reconnectVerifiedEcho(id){
   }
 }
 
-root.AnkiSyncJournal={enabled,activate,toggleOrReview,reviewConflict,controlLabel,controlTooltip,sync,dirty,label,level,presentation,combinedPresentation,countdownLabel,onReady,autoScan,inspect,reconnectVerifiedEcho,
+root.AnkiSyncJournal={enabled,activate,toggleOrReview,reviewConflict,requestResetJournal,resetJournalIdentity,controlLabel,controlTooltip,sync,dirty,label,level,presentation,combinedPresentation,countdownLabel,onReady,autoScan,inspect,reconnectVerifiedEcho,
   // pure helpers exposed for regression tests
-  portableIdentity,publishArchive,archiveLabel,archiveSummary,copyPresentation,verifyCopy,exportLatest,versionLabel,versionPilotEnabled,toggleVersionPilot,sessionOpen,sessionClose,_test:{compareArchiveCopy,vectorRelation,keyFor,fingerprints,diff,apply,seenReady,deviceId,sourceName,replay,equivalentCards,migrateEcho,validateStarArchiveMetadata,readArchiveCards,verifyEmbeddedRecovery,recoverMissingManifest,ensureManifest,readManifest}};
+  portableIdentity,publishArchive,archiveLabel,archiveSummary,copyPresentation,verifyCopy,exportLatest,sessionOpen,sessionClose,_test:{compareArchiveCopy,vectorRelation,keyFor,fingerprints,diff,apply,seenReady,deviceId,sourceName,replay,equivalentCards,migrateEcho,validateStarArchiveMetadata,readArchiveCards,verifyEmbeddedRecovery,recoverMissingManifest,ensureManifest,readManifest}};
 })(window);
 
 </script>
@@ -14098,7 +14013,7 @@ async function rebuild(id){
   id=String(id);
   if(root.AnkiIndependentMode()){return root.AnkiSyncJournal.verifyCopy(id,true);}
   if(root.AnkiPCBridge?.hybridPublisher){return root.AnkiSyncJournal.publishArchive(id,true);}
-  if(root.AnkiNative?.available || !root.AnkiPCBridge?.hybridPublisher){alert('Archive publication is automatic on the designated desktop. No archive changed.');return;}
+  if(root.AnkiNative?.available || !root.AnkiPCBridge?.hybridPublisher){alert('Rebuild the shared archive from the designated desktop, or use Export Latest .apkg here.');return;}
   if(busy.has(id))return;
   const deck=appState?.decks?.[id];
   if(!deck){alert('Load a deck before rebuilding the original .apkg');return;}
