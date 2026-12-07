@@ -2,7 +2,7 @@
 <!-- AnkiSync v3: compact iCloud-journal dashboard and iPhone screen-fit update. -->
 <html lang="en">
 <head>
-<meta name="ankisync-ui-revision" content="23">
+<meta name="ankisync-ui-revision" content="25">
 <script>window.AnkiIndependentMode=()=>window.AnkiPCBridge?.originalNamedMode!==true;</script>
 <script id="ankisync-ios-native-file-bridge">
 /* Native-only extension. It does not modify card formatting or review logic. */
@@ -241,7 +241,7 @@
     nativeTimers.delete(deckId);
   };
   native.markDirty=function(deckId){
-    if(window.AnkiSyncJournal?.enabled(deckId))return window.AnkiSyncJournal.dirty(deckId);
+    if(window.AnkiSyncJournal?.enabled(deckId))return window.AnkiSyncJournal.dirty(deckId, knownChange);
     const e=nativeLinks.get(String(deckId));
     if(!e || e.paused)return;
     e.dirty=true;
@@ -1846,11 +1846,8 @@ body.light-mode .anki-deck-tile .anki-legacy-details { color:#334155; }
 body.light-mode .anki-card-review-meta { color: #64748b; }
 
 
-/* Metadata belongs to each physical card face. The front and back have
-   separate readable copies, each rotating naturally with its own face.
-   It never floats outside the card or overlaps the bottom action buttons. */
-#studyCard #ankiCardReviewMetaFront,
-#studyCard #ankiCardReviewMetaBack {
+/* Keep review history outside the rotating card faces. */
+#ankiCardReviewMeta {
   position: absolute;
   left: 12px;
   right: 12px;
@@ -1863,14 +1860,11 @@ body.light-mode .anki-card-review-meta { color: #64748b; }
   line-height: 1.4;
   pointer-events: none;
   z-index: 2;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
 }
 #studyCard #cardFront { padding-bottom: 22px; }
 #studyCard #cardBack { padding-bottom: 30px; }
 @media (max-width:700px) {
-  #studyCard #ankiCardReviewMetaFront,
-  #studyCard #ankiCardReviewMetaBack { left: 9px; right: 9px; bottom: 9px; font-size: 9px; }
+  #ankiCardReviewMeta { left: 9px; right: 9px; bottom: 9px; font-size: 9px; }
 }
 /* Preserve all existing toolbar functions, but expose saving through one
    floating button when the new control has initialized. */
@@ -2105,7 +2099,7 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
 #view-study .perspective-1000 { flex:0 0 auto; }
 #view-study #frontContent,#view-study #backContent { padding-bottom:6px; min-height:0; flex-shrink:1; }
 #studyCard #cardFront,#studyCard #cardBack { padding-bottom:42px; }
-#studyCard #ankiCardReviewMetaFront,#studyCard #ankiCardReviewMetaBack { font-size:10px; line-height:1.35; bottom:9px; }
+#ankiCardReviewMeta { font-size:10px; line-height:1.35; bottom:9px; }
 /* A fixed button must never have both vertical insets set. */
 #ankiFloatingCardSave { bottom:auto; top:auto; height:44px; min-height:44px; max-height:44px; width:max-content; max-width:calc(100% - 24px); flex:0 0 auto; padding:0 12px; justify-content:center; line-height:1.2; }
 #studyEditMode > .space-y-4:first-child { scroll-padding-bottom:64px; }
@@ -2131,6 +2125,11 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
           <i class="fa-solid fa-layer-group text-white text-lg"></i>
         </div>
         <span class="font-bold text-lg tracking-wide bg-gradient-to-r from-white to-slate-300 bg-clip-text text-transparent">AnkiSync</span>
+        <span id="ankisyncDisplayedRevision" class="text-xs font-semibold text-slate-400 whitespace-nowrap" aria-label="AnkiSync interface revision"></span>
+        <script id="ankisync-display-revision">
+                const revision = document.querySelector('meta[name="ankisync-ui-revision"]').content;
+                document.getElementById('ankisyncDisplayedRevision').textContent = 'v' + revision;
+              </script>
       </div>
 
       <!-- Right Side Controls (Light Mode, Save As, Local Mode) -->
@@ -2329,10 +2328,11 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
               </button>
             </div>
 
-            <div class="perspective-1000 min-h-[300px] w-full relative my-auto">
+            <div class="min-h-[300px] w-full relative my-auto">
 
 
        
+              <div class="perspective-1000 relative">
               <div id="studyCard" onclick="flipCard()" class="card-inner w-full min-h-[300px] cursor-pointer relative rounded-2xl bg-slate-800/90 border border-slate-700 shadow-xl p-6 flex flex-col justify-between">
                 
                 <!-- Front Side -->
@@ -2340,7 +2340,6 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
                   <span id="cardTitleBadge" class="text-[10px] font-bold tracking-wider uppercase text-slate-400 bg-slate-900/80 px-2.5 py-1 rounded-full border border-slate-700">QUESTION</span>
                   <div id="frontContent" dir="auto" class="anki-content text-base md:text-lg text-slate-100 max-w-xl overflow-y-auto max-h-[260px] w-full">
 </div>
-                  <div id="ankiCardReviewMetaFront" class="anki-card-review-meta" aria-label="Card review history"></div>
 
                 </div>
 
@@ -2349,10 +2348,11 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
                   <span class="text-[10px] font-bold tracking-wider uppercase text-indigo-400 bg-indigo-950/80 px-2.5 py-1 rounded-full border border-indigo-800/50">ANSWER</span>
                   <div id="backContent" dir="auto" class="anki-content text-base md:text-lg text-slate-100 max-w-xl overflow-y-auto max-h-[260px] w-full">
 </div>
-                  <div id="ankiCardReviewMetaBack" class="anki-card-review-meta" aria-label="Card review history"></div>
                 </div>
                 
 
+              </div>
+                <div id="ankiCardReviewMeta" class="anki-card-review-meta" aria-label="Card review history"></div>
               </div>
               <!-- Reveal stays on the bottom edge of the card, including on iPhone. -->
               <div id="ankiRevealAtCardBottom">
@@ -3964,11 +3964,11 @@ function promptCreateDeck() {
         }
       } finally { ankiBrowserWriteRunning=false; }
     }
-    function saveLocalState() {
+    function saveLocalState(hasStudyChange = false) {
       ankiReconcileStarredDeck();
       ankiStarNoticeChange();
       ankiLastBrowserSaveAt = Math.max(Date.now(), ankiLastBrowserSaveAt + 1);
-      if (appState.activeStudyDeckId) ankiMarkDirty(appState.activeStudyDeckId);
+      if (appState.activeStudyDeckId) ankiMarkDirty(appState.activeStudyDeckId, hasStudyChange === true);
       const snapshot = {
         decks: appState.decks,
         pendingStarredLinks: appState.pendingStarredLinks || [],
@@ -4597,9 +4597,9 @@ function promptCreateDeck() {
       ankiAutosaveTimers.delete(deckId);
       ankiAutosaveDueAt.delete(deckId);
     }
-    function ankiMarkDirty(deckId) {
-      if(window.AnkiSyncJournal && (window.AnkiNative?.available||window.AnkiPCBridge?.available))return window.AnkiSyncJournal.dirty(deckId);
-      if(window.AnkiSyncJournal?.enabled(deckId))return window.AnkiSyncJournal.dirty(deckId);
+    function ankiMarkDirty(deckId, knownChange = false) {
+      if(window.AnkiSyncJournal && (window.AnkiNative?.available||window.AnkiPCBridge?.available))return window.AnkiSyncJournal.dirty(deckId, knownChange);
+      if(window.AnkiSyncJournal?.enabled(deckId))return window.AnkiSyncJournal.dirty(deckId, knownChange);
       if(window.AnkiSyncAuto?.enabledFor(deckId))return window.AnkiSyncAuto.dirty(deckId);
       if(window.AnkiNative?.available) return window.AnkiNative.markDirty(deckId);
       const linked=ankiLinkedHandles.get(deckId);
@@ -7611,6 +7611,8 @@ function startStudy(deckId, practiceAll = false) {
       return ['again','hard','good','easy','week'].includes(rating) ? rating : 'new';
     }
 
+    const studySidebarRows = new Map();
+
     function renderSidebarList() {
       const listEl = document.getElementById('slide-list');
       const countEl = document.getElementById('sidebarCardCount');
@@ -7618,6 +7620,7 @@ function startStudy(deckId, practiceAll = false) {
 
       countEl.innerText = appState.studyQueue.length;
       listEl.innerHTML = '';
+      studySidebarRows.clear();
 
       let previousStarGroup = null;
       appState.studyQueue.forEach((card, index) => {
@@ -7637,6 +7640,7 @@ function startStudy(deckId, practiceAll = false) {
         li.className = `slide-item anki-nav-${ankiCardStatus(card)} ${index === appState.studyIndex ? 'active' : ''}`;
         li.draggable = !ankiIsStarDeck(appState.activeStudyDeckId);
         li.dataset.cardId = String(card.id);
+        studySidebarRows.set(li.dataset.cardId, li);
         li.addEventListener('dragstart', onAnkiSidebarDragStart);
         li.addEventListener('dragover', onAnkiSidebarDragOver);
         li.addEventListener('drop', onAnkiSidebarDrop);
@@ -8205,14 +8209,18 @@ function startStudy(deckId, practiceAll = false) {
       showStudyCard();
     }
 
-function selectCardFromSidebar(index, shiftKey = false) {
+function selectCardFromSidebar(index, shiftKey = false, savePosition = true) {
       if (shiftKey) { selectSidebarCardRange(index); return; }
+      const previous = appState.studyQueue[appState.studyIndex];
+      const next = appState.studyQueue[index];
+      if (!next) return;
       sidebarSelectionAnchorIndex = index;
       ankiWaitingForDue = false;
       appState.studyIndex = index;
       document.getElementById('studyViewMode').classList.remove('hidden');
       document.getElementById('studyEditMode').classList.add('hidden');
-      renderSidebarList();
+      studySidebarRows.get(String(previous?.id))?.classList.remove('active');
+      studySidebarRows.get(String(next.id))?.classList.add('active');
       showStudyCard();
 
       // Automatically save progress as you navigate/study
@@ -8221,7 +8229,7 @@ function selectCardFromSidebar(index, shiftKey = false) {
           appState.decks[appState.activeStudyDeckId].lastIndex = appState.studyIndex;
           appState.decks[appState.activeStudyDeckId].lastCardId =
             appState.studyQueue[appState.studyIndex]?.id || null;
-          saveLocalState();
+          if (savePosition) saveLocalState();
         }
       }
     }
@@ -8755,10 +8763,9 @@ function openAddCardModal() {
 
     // Display stored review stamps without changing the scheduling algorithm.
     function ankiUpdateCardReviewMeta(card) {
-      const targets=['ankiCardReviewMetaFront','ankiCardReviewMetaBack']
-        .map(id=>document.getElementById(id)).filter(Boolean);
-      if (!targets.length) return;
-      if (!card) { for(const el of targets){el.style.display='none';el.textContent='';} return; }
+      const footer = document.getElementById('ankiCardReviewMeta');
+      if (!footer) return;
+      if (!card) { footer.style.display='none';footer.textContent='';return; }
       const formatStamp=(value, absent) => {
         if (value == null || value === '') return absent;
         const n=Number(value);
@@ -8774,7 +8781,8 @@ function openAddCardModal() {
       const reviewed=formatStamp(Math.max(rated,viewed),'Never');
       const due=formatStamp(card.reviewData?.dueAt,'Due now (not scheduled)');
       const content='Last reviewed'+(ungraded?' (ungraded)':'')+': '+reviewed+'  ·  Next due: '+due;
-      for(const el of targets){ el.textContent=content; el.style.display='block'; }
+      footer.textContent=content;
+      footer.style.display='block';
     }
 
     function showStudyCard() {
@@ -10405,7 +10413,9 @@ function saveCardEdits() {
       card.reviewData.dueAt = now + selectedRating.intervalMs;
       card.reviewData.lastReviewedAt = now;
       card.reviewData.reviewCount = (Number(card.reviewData.reviewCount) || 0) + 1;
-      ankiUpdateCardReviewMeta(card);
+      const row = studySidebarRows.get(String(card.id));
+      const statusClass = row && [...row.classList].find(name => name.startsWith('anki-nav-'));
+      if (statusClass) row.classList.replace(statusClass, 'anki-nav-' + ankiCardStatus(card));
       if(ankiIsStarDeck(appState.activeStudyDeckId))
         ankiApplyStarMirrorToSource(card,['reviewData']);
 
@@ -10424,40 +10434,37 @@ function saveCardEdits() {
         studySessionStats.reviewedCardIds.push(cardKey);
       }
 
-      saveLocalState();
+      // Persist the grade and resume position together after choosing the next card.
+      // Keep the save even if rendering the next card fails.
+      try {
+        if (fullDeckPracticeMode) {
+          if (appState.studyIndex < appState.studyQueue.length-1) {
+            selectCardFromSidebar(appState.studyIndex+1, false, false);
+          } else {
+            fullDeckPracticeMode=false;
+            const dueIndex=ankiNextDueIndex(-1);
+            if (dueIndex >= 0) selectCardFromSidebar(dueIndex, false, false);
+            else ankiShowDueWaiting();
+            ankiStartDueReviewTimer();
+          }
+          return;
+        }
 
-      // Soft Reset: let the first full-deck pass remain sequential. Once the
-      // last card is graded, switch to timed reviews rather than ending the
-      // session before Again/Hard cards can reappear.
-      if (fullDeckPracticeMode) {
-        renderSidebarList();
-        if (appState.studyIndex < appState.studyQueue.length-1) {
-          selectCardFromSidebar(appState.studyIndex+1);
+        // Again/Hard cards can become due while this session is still open.
+        ankiMergeCardsDueNow();
+        const next=ankiNextDueIndex(appState.studyIndex);
+        if (next >= 0) {
+          selectCardFromSidebar(next, false, false);
         } else {
-          fullDeckPracticeMode=false;
-          const dueIndex=ankiNextDueIndex(-1);
-          if (dueIndex >= 0) selectCardFromSidebar(dueIndex);
-          else ankiShowDueWaiting();
-          ankiStartDueReviewTimer();
+          const deck=appState.decks[appState.activeStudyDeckId];
+          if (deck) {
+            deck.lastIndex=0;
+            deck.lastCardId=null;
+          }
+          ankiShowDueWaiting();
         }
-        return;
-      }
-
-      // Due-mode sessions must not complete based on a fixed position: an
-      // Again/Hard card can become due while this same session remains open.
-      ankiMergeCardsDueNow();
-      renderSidebarList(); // update the row's saved rating color immediately
-      const next=ankiNextDueIndex(appState.studyIndex);
-      if (next >= 0) {
-        selectCardFromSidebar(next);
-      } else {
-        const deck=appState.decks[appState.activeStudyDeckId];
-        if (deck) {
-          deck.lastIndex=0;
-          deck.lastCardId=null;
-          saveLocalState();
-        }
-        ankiShowDueWaiting();
+      } finally {
+        saveLocalState(true);
       }
     }
 
@@ -13521,9 +13528,9 @@ async function sync(id,manual=false){
   }).finally(()=>jobs.delete(id));
   jobs.set(id,work);return work;
 }
-function dirty(id){if(!enabled(id)||persisting.has(id))return;
+function dirty(id,knownChange=false){if(!enabled(id)||persisting.has(id))return;
   lastCleanChecks.delete(String(id));
-  const st=appState.decks[id].ankiJournal;if(!st.pendingEvent&&!appState.decks[id].ankiPendingFileRename&&!diff(st.shadow,current(id)).length)return;
+  const st=appState.decks[id].ankiJournal;if(!knownChange&&!st.pendingEvent&&!appState.decks[id].ankiPendingFileRename&&!diff(st.shadow,current(id)).length)return;
   status(id,'Unsynced changes pending · uploading soon');
   clearTimeout(timers.get(id));syncPendingUntil.set(String(id),Date.now()+1800);
   timers.set(id,setTimeout(()=>{timers.delete(id);syncPendingUntil.delete(String(id));void sync(id,false);},1800));
