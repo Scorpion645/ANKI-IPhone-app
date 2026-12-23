@@ -1,0 +1,1 @@
+Run from tests with Node 24 and jszip installed. Use node verify34.cjs. Optional --real reads .apkg files from a local upload folder. The harness uses Node SQLite and simulated file adapters. It does not exercise Swift, iCloud, CDN availability or a live browser.

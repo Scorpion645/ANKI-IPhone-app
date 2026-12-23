@@ -24,7 +24,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.ankisync.personal.reader
         GENERATE_INFOPLIST_FILE: "NO"
-        CODE_SIGNING_ALLOWED: "NO"
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: "NO"
     scheme:
       testTargets: []

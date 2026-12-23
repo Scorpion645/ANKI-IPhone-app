@@ -114,13 +114,7 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
         ])
         // Keep the HTML at one persistent URL across updates. Do not change
         // WKWebView's file origin every time the IPA receives a newer UI.
-        // Only a cold launch may install automatically. A slow iCloud read never interrupts study.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.finishStartupUI(nil) }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
-            let payload = try? self.verifiedCloudUpdate()
-            DispatchQueue.main.async { self.finishStartupUI(payload) }
-        }
+        finishStartupUI(nil)
     }
 
     private func finishStartupUI(_ payload: Data?) {
@@ -141,7 +135,46 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
               let obj = message.body as? [String: Any],
               let id = obj["id"] as? String,
               let action = obj["action"] as? String else { return }
+        guard ["chooseFolder","stat34","remove34","listFiles","readFile","journalList","journalRead","journalBegin","journalChunk","journalCommit","journalAbort","linkFile","beginWrite","writeChunk","completeWrite","abortWrite","exportBegin","exportChunk","exportCommit","exportAbort"].contains(action) else {
+            reply(id, error: "Unsupported V34 bridge request"); return
+        }
         switch action {
+        case "stat34", "remove34":
+            guard let path = obj["path"] as? String else { reply(id, error: "Missing deck path"); return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let response: String = try self.withFolder { root in
+                        let deck = try self.checkedPath(path, under: root)
+                        if action == "stat34" {
+                            let values = try deck.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+                            guard let stamp = values.contentModificationDate, let size = values.fileSize else { throw NativeError("Wait for iCloud to download this deck.") }
+                            return "\(size)-\(stamp.timeIntervalSince1970)"
+                        }
+                        guard let key = obj["key"] as? String, let name = obj["name"] as? String,
+                              name.hasPrefix("device-"), let expected = obj["expected"] as? String,
+                              let original = obj["original"] as? String else { throw NativeError("Invalid cleanup request") }
+                        let event = try self.journalURL(root, key: key, name: name)
+                        var error: NSError?
+                        var failure: Error?
+                        var removed = false
+                        NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: deck, options: [], writingItemAt: event, options: .forDeleting, error: &error) { current, item in
+                            do {
+                                guard self.hash(try Data(contentsOf: current, options: .mappedIfSafe)) == original,
+                                      self.hash(try Data(contentsOf: item)) == expected else { throw NativeError("File changed. Cleanup stopped.") }
+                                try FileManager.default.removeItem(at: item)
+                                removed = true
+                            } catch { failure = error }
+                        }
+                        if let problem = failure { throw problem }
+                        if let problem = error { throw problem }
+                        guard removed else { throw NativeError("Could not confirm cleanup") }
+                        return "removed"
+                    }
+                    DispatchQueue.main.async { self.reply(id, data: response) }
+                } catch {
+                    DispatchQueue.main.async { self.reply(id, error: error.localizedDescription) }
+                }
+            }
         case "chooseFolder":
             if pendingPickerID != nil {
                 reply(id, error: "A folder picker is already open.")
@@ -654,7 +687,7 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
                 // A changed or unidentifiable root must not inherit writable links.
                 saveLinks([:])
             }
-            reply(id, data: ["folder": selected.lastPathComponent])
+            reply(id, data: ["folder": selected.lastPathComponent, "changed": hadBookmark && previous?.standardizedFileURL != selected.standardizedFileURL] as [String: Any])
         } catch {
             reply(id, error: "Could not remember this folder: " + error.localizedDescription)
         }
@@ -792,9 +825,12 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
             var coordinatorError: NSError?
             var names: [String] = []
             NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: dir, options: [], error: &coordinatorError) { url in
-                names = ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).filter { item in
-                    (try? self.journalRelativeURL(key: key, name: item)) != nil
-                }
+                do {
+                    names = try FileManager.default.contentsOfDirectory(atPath: url.path).filter { item in
+                    if item.lowercased().hasPrefix("device-") && item.lowercased().hasSuffix(".json") { return true }
+                    return (try? self.journalRelativeURL(key: key, name: item)) != nil
+                    }
+                } catch { names = ["device-list-failed.json"] }
             }
             if let error = coordinatorError { throw error }
             return names.sorted()
