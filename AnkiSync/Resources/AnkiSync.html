@@ -153,7 +153,7 @@
 
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
-  <title>AnkiSync v34 — Manual deck updates</title>
+  <title>AnkiSync v34.1 — Manual deck updates</title>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
@@ -1651,7 +1651,7 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
         <span id="ankisyncDisplayedRevision" class="text-xs font-semibold text-slate-400 whitespace-nowrap" aria-label="AnkiSync interface revision"></span>
         <script id="ankisync-display-revision">
                 const revision = document.querySelector('meta[name="ankisync-ui-revision"]').content;
-                document.getElementById('ankisyncDisplayedRevision').textContent = 'v' + revision + ' iOS';
+                document.getElementById('ankisyncDisplayedRevision').textContent = 'v' + revision + '.1 iOS';
               </script>
       </div>
 
@@ -3115,7 +3115,7 @@ function promptCreateDeck() {
     let fullDeckPracticeMode = false;
     let idbDB = null;
     let ankiLastBrowserSaveAt = 0;
-    let dbInstance = null;
+
     let targetImageToReplace = null;
     let activeSketchTargetId = null;
     let annotationImageObj = null;
@@ -8103,6 +8103,7 @@ function saveCardEdits() {
     }
 
     async function handleAnkiFileUpload(event, options = {}) {
+      let dbInstance=null;
       const folderBatch = !!options.folderBatch;
       const refreshDeckId = options.refreshDeckId || null;
       const selectedFiles = Array.from(event.target.files || []);
@@ -8214,8 +8215,9 @@ function saveCardEdits() {
           let zipEntry = zip.file(zipKey) || zip.file(filename);
           if (zipEntry) {
             const blob = await zipEntry.async("blob");
-            const base64Url = await new Promise(resolve => {
+            const base64Url = await new Promise((resolve,reject) => {
               const reader = new FileReader();
+              reader.onerror=reader.onabort=()=>reject(Error("Media could not be read. Import stopped."));
               reader.onload = e => resolve(e.target.result);
               reader.readAsDataURL(blob);
             });
@@ -8232,13 +8234,14 @@ function saveCardEdits() {
         for (const relativePath of Object.keys(zip.files)) {
           if (zip.files[relativePath].dir) continue;
           const cleanName = relativePath.split('/').pop();
-          if (excludedFiles.includes(cleanName)) continue;
+          if (excludedFiles.includes(cleanName)||/^ankisync-.*[.]json$/i.test(cleanName)) continue;
 
           const zipEntry = zip.file(relativePath);
-          if (zipEntry && !Object.values(localMediaStore).includes(relativePath)) {
+          if (zipEntry && !Object.hasOwn(localMediaStore,relativePath)) {
             const blob = await zipEntry.async("blob");
-            const base64Url = await new Promise(resolve => {
+            const base64Url = await new Promise((resolve,reject) => {
               const reader = new FileReader();
+              reader.onerror=reader.onabort=()=>reject(Error("Media could not be read. Import stopped."));
               reader.onload = e => resolve(e.target.result);
               reader.readAsDataURL(blob);
             });
@@ -8540,21 +8543,38 @@ function saveCardEdits() {
           if(marker.format==='AnkiSyncStarredIndependentCollection'&&marker.version===2) {
             const names=selectedDecks.filter(n=>n===ANKI_STAR_DECK_NAME || n.startsWith(ANKI_STAR_DECK_NAME+'::'));
             const imported=names.flatMap(n=>importedCardsByDeck[n]||[]);
+            if(!imported.length)throw Error('No independent Starred Cards found. Existing cards kept.');
+            const expected=marker.groups?.flatMap(group=>group.cards||[]);
+            if(expected?.length&&expected.length!==imported.length)
+              throw Error('Starred Cards count differs from the archive index. Existing cards kept.');
+            if(new Set(imported.map(card=>String(card.id))).size!==imported.length)
+              throw Error('Duplicate Starred Card IDs in this archive. Existing cards kept.');
             if(appState.decks[ANKI_STAR_DECK_ID]?.cards?.length && !confirm(
               'Import '+imported.length+' independent copies into ★ Starred Cards?\n\n'+
               'This replaces only the existing Starred Cards collection. Original cards in other decks are never touched.')) {
               progressContainer.classList.add('hidden');return;
             }
-            const target=ankiEnsureStarredDeck();
-            if(!target.cards?.length&&!target.ankiJournal&&portableProgress?.decks?.length){const identities=portableProgress.decks.map(d=>d.sourceIdentity).filter(x=>x?.journalKey);if(identities.length&&identities.every(x=>x.journalKey===identities[0].journalKey))Object.assign(target,ankiPortableIdentityFields(identities[0],imported));target.ankiJournalImportCandidate=!recoveryArchive;}
-            target.sourceFileName=file.name;
-            target.cards=imported.map(c=>({...c,starredIndependent:true}));
-            target.lastIndex=0;target.lastCardId=null;
-
+            // Independent copies never inherit a source deck's journal or recovery flags.
+            const previous=appState.decks[ANKI_STAR_DECK_ID];
+            const oldPending=appState.pendingStarredLinks;
+            const oldDeleted=appState.starredCollectionDeleted;
+            const target={...previous,id:ANKI_STAR_DECK_ID,name:ANKI_STAR_DECK_NAME,
+              category:previous?.category||'General',isStarredCollection:true,
+              sourceFileName:file.name,cards:imported.map(c=>({...c,starredIndependent:true})),
+              lastIndex:0,lastCardId:null};
+            appState.decks[ANKI_STAR_DECK_ID]=target;
+            appState.starredCollectionDeleted=false;
             appState.pendingStarredLinks=[];
-            const stored=await saveLocalState();
+            try {
+              if(!await saveLocalState())throw Error('Could not save Starred Cards. Check free space and retry.');
+            } catch(saveError) {
+              if(previous)appState.decks[ANKI_STAR_DECK_ID]=previous;
+              else delete appState.decks[ANKI_STAR_DECK_ID];
+              appState.pendingStarredLinks=oldPending;
+              appState.starredCollectionDeleted=oldDeleted;
+              throw saveError;
+            }
             renderCategories();renderDecks();
-            if(!stored) alert('Starred deck imported, but browser storage failed. Export a backup before refreshing.');
             progressContainer.classList.add('hidden');
             switchTab('decks');
             showToast('Imported '+imported.length+' independent Starred Cards.');
@@ -8685,6 +8705,8 @@ function saveCardEdits() {
         progressContainer.classList.add('hidden');
         if (folderBatch || options.multiImport || refreshDeckId) throw err;
         alert("Error importing Anki deck: " + err.message);
+      } finally {
+        if(dbInstance)try{dbInstance.close()}catch{}
       }
     }
 
