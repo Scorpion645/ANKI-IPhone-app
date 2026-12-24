@@ -1,8 +1,8 @@
-AnkiSync V35 for iPhone and iPad — source package
+AnkiSync V36 for iPhone and iPad — source package
 
 Build with Xcode and XcodeGen on macOS. The deployment target is iOS 16.
 Run Build-on-Mac.command or run xcodegen generate --spec project.yml from this folder, then open AnkiSync.xcodeproj.
 Choose the AnkiSync target, Signing & Capabilities, select your Apple development team and use automatic signing. Keep the original app identity and signing team if updating an existing installation. Back up each deck before updating. Do not uninstall V25 to troubleshoot installation.
 Select your iPhone or iPad in Xcode and build and run. Repeat for the other device. Test a separate folder first.
 The included GitHub Actions workflow can alternatively build an unsigned IPA from a repository with these files at its root. The unsigned artifact still needs signing. This package contains no credentials.
-The bundled V35 UI replaces the old startup updater. V25 session polling and automatic archive publishing are not used. Native recovery copies are stored in app support outside your iCloud deck folder. Keep a separate exported backup.
+The bundled V36 UI replaces the old startup updater. V25 session polling and automatic archive publishing are not used. Pre-update archive copies use local app storage. Keep a separate exported backup.

@@ -42,6 +42,39 @@ async function controller(base,apple,phone=false){
  Object.assign(global,{document:{getElementById:k=>els[k]??=element(),createElement:element,addEventListener:nothing},Option:class{},setInterval:nothing,confirm:()=>true,appState:{decks:{},categories:[]},idbDB:{transaction:mockTx},indexedDB:{open:()=>{const r={};queueMicrotask(()=>r.onerror());return r}},
  showDirectoryPicker:async()=>folder,ankiUXWrite:nothing,ankiUXOrderKey:'order',ankiUXDeckOrder:()=>[],switchTab:nothing,renderDecks:nothing,renderCategories:nothing,refreshAnkiImportDeckOptions:nothing,saveLocalState:async()=>{F31.changed();return true}});
  if(apple)global.AnkiNative={chooseFolder:nothing,listFiles:async()=>[name],file34:()=>link.file,link34:(p,key)=>({...link,key})};
+ const path='/'+name, map=link.dir.map, root='/AnkiSync-Changes/'+key+'/';
+ let rev=1,stale=false,race=false;
+ const json=x=>Response.json(x), meta=async()=>({'.tag':'file',id:'id:original',name,path_display:path,rev:'rev'+rev,size:(await link.file.getFile()).size,server_modified:'2026-01-01T00:00:00Z'});
+ Object.assign(global,{localStorage:{setItem:nothing,getItem:nothing},prompt:()=>'publicKey',fetch:async(url,{headers,body})=>{
+   if(url.endsWith('/oauth2/token')){
+     assert.equal(new URLSearchParams(body).get('code_verifier').length,64);
+     return json({access_token:'fake',account_id:'a',expires_in:5000})
+   }
+   assert.equal(headers.Authorization,'Bearer fake');
+   const arg=JSON.parse(headers['Dropbox-API-Arg']||body),n=arg.path?.slice(root.length);
+   switch(url.split('/').pop()){
+     case 'list_folder':return json({entries:arg.path?[...map.keys()].map(name=>({name})):[await meta(),{...await meta(),name:"other.apkg",id:"other",path_display:"/other.apkg"}]});
+     case 'get_metadata':return json(await meta());
+     case 'create_folder_v2':return json({});
+     case 'download':return new Response(arg.path===path?await link.file.getFile():map.get(n),{headers:{'Dropbox-API-Result':JSON.stringify(arg.path===path?await meta():{rev:'event'})}});
+     case 'upload':
+       assert.equal(arg.autorename,false);
+       if(arg.path===path){
+         assert(phone);assert.deepEqual(arg.mode,{'.tag':'update',update:'rev'+rev});
+         if(stale)return Response.json({error_summary:'path/conflict/file/'},{status:409});
+         const w=await link.file.createWritable();await w.write(body);await w.close();rev++;return json(await meta())
+       }
+       assert.equal(arg.mode,'add');assert(arg.path.startsWith(root));map.set(n,await body.text());return json({});
+     case 'delete_v2':
+       assert(phone);assert.equal(arg.parent_rev,'event');assert(arg.path.startsWith(root));
+       if(race)return Response.json({error_summary:'path/conflict/file/'},{status:409});
+       map.delete(n);return json({});
+     default:throw Error(url)
+   }
+ }});
+ const form={},input={value:'test'},dialog={querySelectorAll:()=>[{},{},{}],querySelector:q=>q==='form'?form:input,style:{},showModal(){form.onsubmit({preventDefault:nothing})},close:nothing};
+ let dialogs=0;
+ document.createElement=n=>n==='dialog'?(dialogs++===0?dialog:{style:{},buttons:[],append(b){if(b.type==='button')this.buttons.push(b)},showModal(){this.buttons[0].onclick()},close(){this.onclose()},remove:nothing}):{...element(),style:{}};document.body={append:nothing};
  evalPart('globalThis.Manual34=', 'window.F31=');
  evalPart('window.F31=(()=>{','</script>');
  F31.boot();const msg=()=>els.status31.textContent;
@@ -57,6 +90,8 @@ async function controller(base,apple,phone=false){
    assert.equal(await M.digest(base),await M.digest(await link.file.getFile()));
    console.log('PASS',apple?'iPad':'Desktop','edit published, merge hidden and blocked, original and update intact');return
  }
+ stale=true;assert.equal(await els.merge31.onclick(),false,msg());assert.equal(map.size,1);assert.equal(rev,1);stale=false;
+ race=true;assert.equal(await els.merge31.onclick(),false,msg());assert.equal(map.size,1,msg());assert.equal(rev,2);race=false;
  assert(await els.merge31.onclick(),msg());assert.equal(link.dir.map.size,0,msg());
  assert.equal((await archive(await link.file.getFile(),name)).cards[0].back,'new data');
  console.log(apple?'Apple link mock':'Desktop link mock',msg());

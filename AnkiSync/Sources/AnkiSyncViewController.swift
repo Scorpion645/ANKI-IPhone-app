@@ -153,12 +153,21 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
               let obj = message.body as? [String: Any],
               let id = obj["id"] as? String,
               let action = obj["action"] as? String else { return }
-        if ["remove34","linkFile","beginWrite","writeChunk","completeWrite","abortWrite"].contains(action), publisher35 == nil {
-            reply(id, error: "Only the designated iPhone can update the archive or remove merged changes.")
+        if action == "openDropbox" {
+            guard let raw = obj["url"] as? String, let url = URL(string: raw),
+                  url.scheme == "https", url.host == "www.dropbox.com",
+                  url.path == "/oauth2/authorize", url.port == nil, url.user == nil, url.password == nil else {
+                reply(id, error: "Invalid Dropbox authorization URL")
+                return
+            }
+            UIApplication.shared.open(url, options: [:]) { ok in
+                if ok { self.reply(id, data: true) }
+                else { self.reply(id, error: "Open Dropbox in Safari failed.") }
+            }
             return
         }
-        guard ["chooseFolder","stat34","remove34","listFiles","readFile","journalList","journalRead","journalBegin","journalChunk","journalCommit","journalAbort","linkFile","beginWrite","writeChunk","completeWrite","abortWrite","exportBegin","exportChunk","exportCommit","exportAbort"].contains(action) else {
-            reply(id, error: "Unsupported V35 bridge request"); return
+        guard ["exportBegin","exportChunk","exportCommit","exportAbort"].contains(action) else {
+            reply(id, error: "Local folder sync disabled in V36"); return
         }
         switch action {
         case "stat34", "remove34":

@@ -1,17 +1,27 @@
-AnkiSync V35  |  Update the original on your iPhone
+AnkiSync V36  |  Dropbox setup
 
-Before switching
-Keep separate backups of both Starred Cards files and AnkiSync-Changes outside the shared folder. Keep the old app installed and close older versions. Check both copies independently for recent reviews and edits. A higher studied count alone cannot establish which copy includes all edits. V35 does not reconcile duplicate archives. Test on a copy in a separate folder first.
+Keep a separate backup of all original decks, local app data and AnkiSync-Changes. Stop editing in older versions before copying anything. The Dropbox version does not move or delete iCloud files.
 
-Installation
-iPhone and iPad use the same build. Use the complete source package or replace all three files from the patch in the corresponding paths of your V34.1 or V34.2 iOS project. Keep your existing bundle ID and signing team. Build and sign the IPA and install over the existing app on both devices. Replacing just the HTML cannot enable iPhone publishing.
-Mac and Windows use the extracted HTML in Chrome or Edge. The launchers are optional. Keep backups before switching files because browser storage and permissions may change.
+1. Create one private Dropbox app for all devices
+Open https://www.dropbox.com/developers/apps/create and sign in.
+Select Scoped access and App folder. Give it a unique name. Select Create app.
+Under Permissions select files.metadata.read, files.content.read and files.content.write and submit the changes. Under Settings copy the App key only. Leave redirect URIs empty for this flow. Never paste your app secret, password or access token into AnkiSync. Keep this app in development for your own use.
+Dropbox reference https://developers.dropbox.com/oauth-guide
+
+2. Install
+Windows and Mac users can open AnkiSync-V36.html in Chrome or Edge. The desktop ZIP includes the same page and optional launchers. Use a trusted local copy.
+iPhone and iPad use the same app. For a V35 project, extract the patch and replace the three matching files in your project. Alternatively use the full source package. Keep your signing team and bundle ID unchanged. In GitHub Actions choose Build AnkiSync unsigned IPA, then Run workflow. Download the artifact after a successful build, sign it with your usual signing tool and install over the existing app on both devices. See BUILD.txt in the full source for Xcode instructions. Replacing HTML alone is insufficient.
+
+3. Authorize
+Press Connect Dropbox and enter the same public app key on each device. Select Open Dropbox, approve access in your browser and copy the one-time code. Return to the original AnkiSync window and paste it in the code field. If popups are blocked, allow the authorization window. Use the same Dropbox account everywhere. Your public app key is remembered. Tokens stay in memory only. After reloading or closing the app, connect again and reopen each deck. Sign out ends the local session. To revoke access, use your Dropbox connected apps settings.
+
+4. Migrate
+After the first authorization, open Dropbox → Apps → the name you chose. An empty-folder message is expected until you copy decks there. Copy a single verified AnkiSync .apkg directly into that app folder. Copy the corresponding AnkiSync-Changes folder alongside it if there are pending changes, keeping the folder structure intact. Keep both Starred Cards archives backed up outside this folder. Compare reviews and edits before choosing one original. V36 does not reconcile duplicate archives. Use Import for a standard Anki package and export a separate AnkiSync copy first.
+Press Open Dropbox deck on each device and select that exact file. Check archive codes, card counts and recent reviews. Open local copy is for independent use.
  
-Daily use
-1. Choose Connect Anki folder on every device and pick the same iCloud folder and exact original AnkiSync .apkg. Open local copy is for independent use. Check archive codes and review counts before studying.
-2. Study or edit on any linked device. Return to Decks with the app open to share changes. Check archive now refreshes the local view. Allow iCloud time to deliver changes. Compare the latest edit on the iPhone before updating.
-3. Only on your iPhone, tap Update .apkg and confirm the filename. Keep the app open until verification completes. The first successful rewrite records this installation's random ID inside the deck. A different ID cannot update that archive through V35. Preserve your app installation. Reinstalling or changing phones may require recovery. There is no automatic ownership transfer.
-4. The iPhone checks the saved archive locally before removing verified changes. This does not confirm iCloud delivery. Wait for other devices to receive the new archive and check matching archive codes. New, conflicting or unverifiable changes and unrelated files are preserved. Empty folders can remain.
-5. If codes or reviews disagree, stop updating and keep all copies. Never use Export to overwrite your shared original. Other apps and older versions can still overwrite files. V35 cannot lock iCloud against external writes or coordinate two offline first-time publishers.
-
-AnkiSync rebuilds decks from its own snapshots. Retain backups of any original Anki packages that use third-party templates or scheduling fields. The software has been tested with simulated file adapters. Test device signing, iCloud delivery and storage on copies before using your actual deck.
+5. Test on copies
+Study one card on the PC, return to Decks and wait for the change to appear on the iPhone. Use Check archive now if needed. On the iPhone press Update .apkg and confirm the exact filename. Keep the app open until verification finishes. Check the other devices for matching archive codes and progress. Only then switch over your other decks.
+ 
+The iPhone writes the original manually, using the Dropbox revision to reject a competing change. It checks the downloaded result before removing verified updates. Keep the original iPhone installation because the first actual rewrite assigns that installation to the deck. Existing V35 publisher IDs are preserved. On a conflict, keep all copies and avoid further writes until reviewed. Empty folders, late updates and unverified files can remain. Export backups to a separate location. Never use Export to overwrite the shared original.
+ 
+Sync checks run in the foreground while signed in. Internet access is needed for Dropbox and external script dependencies. When offline, retain the local app data and verify that edits reached Dropbox after reconnecting. Use trusted decks only. Tests used simulated Dropbox responses. A signed iOS build and live account testing remain necessary.
