@@ -1,0 +1,9 @@
+PASS manual merge, conflicts, missing prerequisites, failed write/readback, late event, cleanup retry, duplicate
+PASS legacy replay, unverifiable retention, tampering, two writers, peer reload and delayed edit
+PASS 42 cards, 33 to 34 studied after delivery, identical size and timestamp, rollback blocked after restart, sibling archive blocked
+PASS second iPhone blocked
+PASS Desktop edit published, merge hidden and blocked, original and update intact
+PASS iPad edit published, merge hidden and blocked, original and update intact
+Apple link mock Echo · Updated Echo.apkg · 1 card · 1 update removed · No updates left locally · Archive C6FE1C99BB80 · Updated 12/23/2026, 12:42:33 AM · Update here · Saved locally · iCloud delivery unconfirmed
+PASS 51 cards, change bytes 659 apkg bytes 49991442
+PASS 32 cards, change bytes 568 apkg bytes 43451821

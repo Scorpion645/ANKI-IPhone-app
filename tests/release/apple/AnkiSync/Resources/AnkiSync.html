@@ -2,7 +2,7 @@
 
 <html lang="en">
 <head>
-<meta name="ankisync-ui-revision" content="34"><meta name="theme-color" content="#10182c">
+<meta name="ankisync-ui-revision" content="35"><meta name="theme-color" content="#10182c">
 <script>window.AnkiIndependentMode=()=>true;</script>
 <script id="ankisync-ios-native-file-bridge">
 /* Native-only extension. It does not modify card formatting or review logic. */
@@ -115,9 +115,9 @@
   native.file34=path=>{
     let cached,stamp;
     return {
-      async getFile(){
+      async getFile(force=false){
         const stat=await call('stat34',{path});
-        if(!cached||stat!==stamp){
+        if(force||!cached||stat!==stamp){
           const f=await native.readFile(path);
           if(await call('stat34',{path})!==stat)throw Error('File changed while reading. Retry.');
           cached=new File([f],f.name,{lastModified:Date.now()});stamp=stat;
@@ -153,7 +153,7 @@
 
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
-  <title>AnkiSync v34 — Manual deck updates</title>
+  <title>AnkiSync v35 — Manual deck updates</title>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
@@ -1651,7 +1651,7 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
         <span id="ankisyncDisplayedRevision" class="text-xs font-semibold text-slate-400 whitespace-nowrap" aria-label="AnkiSync interface revision"></span>
         <script id="ankisync-display-revision">
                 const revision = document.querySelector('meta[name="ankisync-ui-revision"]').content;
-                document.getElementById('ankisyncDisplayedRevision').textContent = 'v' + revision + ' iOS';
+                document.getElementById('ankisyncDisplayedRevision').textContent = 'v' + revision + (window.AnkiNative?' iOS':' Web');
               </script>
       </div>
 
@@ -3115,7 +3115,7 @@ function promptCreateDeck() {
     let fullDeckPracticeMode = false;
     let idbDB = null;
     let ankiLastBrowserSaveAt = 0;
-    let dbInstance = null;
+
     let targetImageToReplace = null;
     let activeSketchTargetId = null;
     let annotationImageObj = null;
@@ -3942,7 +3942,10 @@ function promptCreateDeck() {
         if(exportOptions?.state31)zip.file('ankisync-v31.json',JSON.stringify(exportOptions.state31),{compression:'DEFLATE'});
         if(exportOptions?.manual34){
           const {key,receipts,seen}=exportOptions.manual34;
-          zip.file('ankisync-manual34.json',JSON.stringify({key,receipts,seen,version:1}));
+          zip.file('ankisync-manual34.json',JSON.stringify({key,receipts,seen,version:1,publisher:Manual34.publisher,
+            revision:crypto.randomUUID(), updatedAt:portableProgress.exportedAt,
+            serial:(exportOptions.manual34.previousSerial||0)+1,
+            parent:exportOptions.manual34.parent||null}));
           await AnkiSyncCompact.compact(zip);
         }
         const content = await zip.generateAsync({ type: "blob",compression:exportOptions?.manual34?'DEFLATE':'STORE',compressionOptions:{level:1} });
@@ -8103,6 +8106,7 @@ function saveCardEdits() {
     }
 
     async function handleAnkiFileUpload(event, options = {}) {
+      let dbInstance=null;
       const folderBatch = !!options.folderBatch;
       const refreshDeckId = options.refreshDeckId || null;
       const selectedFiles = Array.from(event.target.files || []);
@@ -8214,8 +8218,9 @@ function saveCardEdits() {
           let zipEntry = zip.file(zipKey) || zip.file(filename);
           if (zipEntry) {
             const blob = await zipEntry.async("blob");
-            const base64Url = await new Promise(resolve => {
+            const base64Url = await new Promise((resolve,reject) => {
               const reader = new FileReader();
+              reader.onerror=reader.onabort=()=>reject(Error("Media could not be read. Import stopped."));
               reader.onload = e => resolve(e.target.result);
               reader.readAsDataURL(blob);
             });
@@ -8232,13 +8237,14 @@ function saveCardEdits() {
         for (const relativePath of Object.keys(zip.files)) {
           if (zip.files[relativePath].dir) continue;
           const cleanName = relativePath.split('/').pop();
-          if (excludedFiles.includes(cleanName)) continue;
+          if (excludedFiles.includes(cleanName)||/^ankisync-.*[.]json$/i.test(cleanName)) continue;
 
           const zipEntry = zip.file(relativePath);
-          if (zipEntry && !Object.values(localMediaStore).includes(relativePath)) {
+          if (zipEntry && !Object.hasOwn(localMediaStore,relativePath)) {
             const blob = await zipEntry.async("blob");
-            const base64Url = await new Promise(resolve => {
+            const base64Url = await new Promise((resolve,reject) => {
               const reader = new FileReader();
+              reader.onerror=reader.onabort=()=>reject(Error("Media could not be read. Import stopped."));
               reader.onload = e => resolve(e.target.result);
               reader.readAsDataURL(blob);
             });
@@ -8540,21 +8546,38 @@ function saveCardEdits() {
           if(marker.format==='AnkiSyncStarredIndependentCollection'&&marker.version===2) {
             const names=selectedDecks.filter(n=>n===ANKI_STAR_DECK_NAME || n.startsWith(ANKI_STAR_DECK_NAME+'::'));
             const imported=names.flatMap(n=>importedCardsByDeck[n]||[]);
+            if(!imported.length)throw Error('No independent Starred Cards found. Existing cards kept.');
+            const expected=marker.groups?.flatMap(group=>group.cards||[]);
+            if(expected?.length&&expected.length!==imported.length)
+              throw Error('Starred Cards count differs from the archive index. Existing cards kept.');
+            if(new Set(imported.map(card=>String(card.id))).size!==imported.length)
+              throw Error('Duplicate Starred Card IDs in this archive. Existing cards kept.');
             if(appState.decks[ANKI_STAR_DECK_ID]?.cards?.length && !confirm(
               'Import '+imported.length+' independent copies into ★ Starred Cards?\n\n'+
               'This replaces only the existing Starred Cards collection. Original cards in other decks are never touched.')) {
               progressContainer.classList.add('hidden');return;
             }
-            const target=ankiEnsureStarredDeck();
-            if(!target.cards?.length&&!target.ankiJournal&&portableProgress?.decks?.length){const identities=portableProgress.decks.map(d=>d.sourceIdentity).filter(x=>x?.journalKey);if(identities.length&&identities.every(x=>x.journalKey===identities[0].journalKey))Object.assign(target,ankiPortableIdentityFields(identities[0],imported));target.ankiJournalImportCandidate=!recoveryArchive;}
-            target.sourceFileName=file.name;
-            target.cards=imported.map(c=>({...c,starredIndependent:true}));
-            target.lastIndex=0;target.lastCardId=null;
-
+            // Independent copies never inherit a source deck's journal or recovery flags.
+            const previous=appState.decks[ANKI_STAR_DECK_ID];
+            const oldPending=appState.pendingStarredLinks;
+            const oldDeleted=appState.starredCollectionDeleted;
+            const target={...previous,id:ANKI_STAR_DECK_ID,name:ANKI_STAR_DECK_NAME,
+              category:previous?.category||'General',isStarredCollection:true,
+              sourceFileName:file.name,cards:imported.map(c=>({...c,starredIndependent:true})),
+              lastIndex:0,lastCardId:null};
+            appState.decks[ANKI_STAR_DECK_ID]=target;
+            appState.starredCollectionDeleted=false;
             appState.pendingStarredLinks=[];
-            const stored=await saveLocalState();
+            try {
+              if(!await saveLocalState())throw Error('Could not save Starred Cards. Check free space and retry.');
+            } catch(saveError) {
+              if(previous)appState.decks[ANKI_STAR_DECK_ID]=previous;
+              else delete appState.decks[ANKI_STAR_DECK_ID];
+              appState.pendingStarredLinks=oldPending;
+              appState.starredCollectionDeleted=oldDeleted;
+              throw saveError;
+            }
             renderCategories();renderDecks();
-            if(!stored) alert('Starred deck imported, but browser storage failed. Export a backup before refreshing.');
             progressContainer.classList.add('hidden');
             switchTab('decks');
             showToast('Imported '+imported.length+' independent Starred Cards.');
@@ -8685,6 +8708,8 @@ function saveCardEdits() {
         progressContainer.classList.add('hidden');
         if (folderBatch || options.multiImport || refreshDeckId) throw err;
         alert("Error importing Anki deck: " + err.message);
+      } finally {
+        if(dbInstance)try{dbInstance.close()}catch{}
       }
     }
 
@@ -9189,6 +9214,8 @@ return {validate,list,check,h,keyOK,dev,vector,covers,validCards,merge,diff,fing
 // Checkpoint resides inside the original APKG. Immutable changes are the only
 // files V34 creates in AnkiSync-Changes/<key>. Reading never compacts a deck.
 globalThis.Manual34=(()=>{
+const publisher=window.AnkiNative&&/^[0-9a-f-]{36}$/i.test(window.ankiPublisher35)?window.ankiPublisher35:null;
+const canUpdate=base=>!!publisher&&(!base?.publisher||base.publisher===publisher);
 const J=Journal33,{check,covers}=J;
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const digest=async blob=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('');
@@ -9197,7 +9224,8 @@ const sameCards=(a,b)=>a.length===b.length&&a.every((c,i)=>same(c,b[i]));
 const signature=f=>[f.size,f.lastModified].join('/');
 const eventAt=(seen,n)=>(seen[n.slice(0,39)]||0)>=Number(n.slice(40,50));
 async function readBase(link,parse,force=false){
-  const file=await link.file.getFile();
+  force=force||!link.recheck||Date.now()>=link.recheck;
+  const file=await link.file.getFile(force);
   if(!force&&link.base&&signature(file)===link.stamp&&file.lastModified)return link.base;
   const hash=await digest(file);
   if(hash!==link.base?.hash){
@@ -9205,10 +9233,15 @@ async function readBase(link,parse,force=false){
     check(!a.web,'V32 archive has separate history. Export its latest deck before connecting.');
     if(!a.key){a.key='deck-'+hash.slice(0,16);a.seen={}}
     check(J.keyOK(a.key)&&J.vector(a.seen)&&(!link.key||a.key===link.key),'Different or invalid original. Reconnect the correct file.');
-    check(!link.base||covers(a.seen,link.base.seen),'Older original detected. Wait for iCloud to finish.');
+    for(const known of [link.base,link.floor]){
+      if(!known||known.hash===hash)continue;
+      check(covers(a.seen,known.seen)&&a.serial>=known.serial,'Older or divergent archive. Update blocked. Keep both copies and wait for iCloud.');
+      if(known.revision)check(a.revision!==known.revision&&a.serial>known.serial,'Conflicting archive revision. Update blocked. Keep both copies.');
+      if(known.cards&&covers(known.seen,a.seen))check(!J.diff(J.fingerprints(known.cards),a.cards).length,'Different cards at the same checkpoint. Update blocked.');
+    }
     a.hash=hash;link.key=a.key;link.base=a;link.last=null;
   }
-  link.stamp=signature(file);return link.base;
+  link.stamp=signature(file);link.recheck=Date.now()+90000;return link.base;
 }
 async function load(link,parse,force=false){
   const a=await readBase(link,parse,force),dir=link.dir;
@@ -9252,34 +9285,24 @@ async function load(link,parse,force=false){
     if(e.fileRename?.name)title=e.fileRename.name;
   }
   check(same(names,await J.list(dir)),'Folder changed while reading. Retry.');
-  return link.last={cards,seen,title,names,clean,receipts,baseline:a.key,baseHash:a.hash,
+  return link.last={cards,seen,title,names,clean,receipts,baseline:a.key,baseHash:a.hash,previousSerial:a.serial,
     count:names.filter(n=>!eventAt(a.seen,n)).length,held:names.length-clean.length};
 }
-async function write(file,blob,expected){
-  if(file.replace)return file.replace(blob,expected);
-  const out=await file.createWritable({mode:'exclusive'});
-  try{
-    check(await digest(await file.getFile())===expected,'Original changed. Retry after iCloud finishes.');
-    await out.write(blob);
-    check(await digest(await file.getFile())===expected,'Another device changed the original. Retry.');
-    await out.close();
-  }catch(e){await out.abort().catch(()=>{});throw e}
-}
 async function update(link,parse,build,guard){
+  check(publisher&&typeof link.file.replace==='function'&&typeof link.dir.removeVerified==='function','Only the designated iPhone can update the archive.');
   const r=await load(link,parse,true),a=link.base;
+  check(canUpdate(a),'Another iPhone owns this archive. No changes written.');
   guard(r);
   check(r.cards.length,'An empty deck cannot replace the original.');
   let hash=a.hash;
   if(r.count||r.clean.some(n=>!a.receipts?.[n])){
     const blob=await build(r);
     const test=await parse(blob,link.name);
-    check(test.key===a.key&&sameCards(test.cards,r.cards)&&same(test.seen,r.seen)&&same(test.receipts,r.receipts),'Built deck differs from the merged cards. Original retained.');
+    check(test.publisher===publisher&&test.key===a.key&&sameCards(test.cards,r.cards)&&same(test.seen,r.seen)&&same(test.receipts,r.receipts),'Built deck differs from the merged cards. Original retained.');
     hash=await digest(blob);
     check(same(r.names,await J.list(link.dir)),'New updates arrived. Retry Update .apkg.');
     guard(r);
-    if(link.backup)await link.backup(a.hash);
-    guard(r);
-    await write(link.file,blob,a.hash);
+    await link.file.replace(blob,a.hash);
   }
   link.last=null;
   const verified=await readBase(link,parse,true);
@@ -9289,13 +9312,13 @@ async function update(link,parse,build,guard){
     check(verified.receipts?.[n]===r.receipts[n]&&await sha(await J.read(link.dir,n))===r.receipts[n],'Update changed. Cleanup paused.');
     const f=await link.file.getFile();
     check(signature(f)===link.stamp,'Original changed during cleanup. Remaining updates retained.');
-    if(link.dir.removeVerified)await link.dir.removeVerified(n,r.receipts[n],hash);
-    else await link.dir.removeEntry(n);
+    await link.dir.removeVerified(n,r.receipts[n],hash);
+
   }
   const left=await J.list(link.dir);
-  return {removed:r.clean.length,left:left.length,held:r.held};
+  return {written:hash!==a.hash,removed:r.clean.length,left:left.length,held:r.held};
 }
-return {load,readBase,update,digest,sha};
+return {load,readBase,update,digest,sha,publisher,canUpdate};
 })();
 
 window.F31=(()=>{
@@ -9310,7 +9333,7 @@ window.F31=(()=>{
     const ids=Object.keys(state()).filter(deck),select=$('deck32');
     if(!ids.includes(active))active=ids[0]||'';
     select.replaceChildren(...ids.map(id=>new Option(deck(id).name,id)));select.hidden=ids.length<2;select.value=active;
-    $('merge31').hidden=$('leave31').hidden=!links.has(active);
+    $('leave31').hidden=!links.has(active);$('merge31').hidden=!links.has(active)||!Manual34.canUpdate(links.get(active)?.base);
     $('folder31').hidden=!(native||window.showDirectoryPicker);
   }
   function tell(id,msg,err=false){
@@ -9386,7 +9409,8 @@ window.F31=(()=>{
     const seen=pub?.seen||ident?.checkpoint?.seen;
     const meta=await json('ankisync-manual34.json');
     if(meta)check(meta.key===key&&meta.version===1&&JSON.stringify(meta.seen)===JSON.stringify(seen)&&meta.receipts,'Invalid update checkpoint.');
-    return {name,marker,key,seen,receipts:meta?.receipts||{},title:snap.deckName||ankiImportFileStem(name),cards:snap.cards,
+    if(meta?.revision)check(typeof meta.revision==='string'&&Number.isSafeInteger(meta.serial)&&meta.serial>0&&Number.isFinite(Date.parse(meta.updatedAt)),'Archive revision data is damaged. Original retained.');
+    return {name,marker,key,seen,publisher:meta?.publisher||null,serial:meta?.serial||0,revision:meta?.revision||null,updatedAt:meta?.updatedAt||snap.exportedAt,receipts:meta?.receipts||{},title:snap.deckName||ankiImportFileStem(name),cards:snap.cards,
       category:snap.category||'General',lastIndex:snap.lastIndex||0,lastCardId:snap.lastCardId||null,
       web:!!zip.file('ankisync-v31.json')};
   }
@@ -9420,22 +9444,6 @@ window.F31=(()=>{
     return files.length===1?files[0]:choose('Choose a deck in '+root.name,files.sort((a,b)=>a.label.localeCompare(b.label)));
   }
   const M=Manual34,native=window.AnkiNative;
-  async function saveRollback(link,hash){
-    if(native)return; // Swift creates its own verified application-support copy.
-    check(idbDB,'Local backup storage unavailable. Original retained.');
-    const file=await link.file.getFile();
-    const blob=new Blob([await file.arrayBuffer()]);
-    check(await M.digest(blob)===hash,'Original changed while saving recovery copy.');
-    const key='rollback34:'+link.key;
-    await new Promise((resolve,reject)=>{
-      const tx=idbDB.transaction('state','readwrite');
-      tx.oncomplete=resolve;
-      tx.onabort=tx.onerror=()=>reject(Error('Local backup failed. Free space and retry.'));
-      tx.objectStore('state').put(blob,key);
-    });
-    const copy=await rollback(link.key);
-    check(copy&&await M.digest(copy)===hash,'Recovery verification failed. Original retained.');
-  }
   function rollback(key){
     return new Promise((resolve,reject)=>{
       const req=idbDB.transaction('state','readonly').objectStore('state').get('rollback34:'+key);
@@ -9475,7 +9483,7 @@ window.F31=(()=>{
   async function webLink(root,file,name,key){
     const top=await root.getDirectoryHandle('AnkiSync-Changes',{create:true});
     const dir=await top.getDirectoryHandle(key,{create:true});
-    const link={root,file,dir,name,key};link.backup=hash=>saveRollback(link,hash);return link;
+    const link={root,file,dir,name,key};return link;
   }
   async function connect(){
     let item,root;
@@ -9505,6 +9513,11 @@ window.F31=(()=>{
       else if(previous.file.isSameEntry)check(await previous.file.isSameEntry(file),'Already linked to another file. Disconnect it first.');
     }
     const link=native?native.link34(item.label,a.key):await webLink(root,file,item.name,a.key);
+    if(state()[id]?.floor){
+      initial.floor=state()[id].floor;
+      const known=initial.floor;
+      check(a.hash===known.hash||(J.covers(a.seen,known.seen)&&(!known.revision||a.serial>known.serial&&a.revision!==known.revision)),'Older or divergent archive. Original retained.');
+    }
     Object.assign(link,initial);
     const remote=await M.load(link,archive);
     if(!deck(id)){
@@ -9531,24 +9544,65 @@ window.F31=(()=>{
     await remembered(id,native?{path:item.label,key:a.key}:{root,file,name:item.name,key:a.key});
     await refresh(id);first(id);await persist();
   }
+  function archiveLabel(a){
+    const time=Date.parse(a.updatedAt);
+    const date=Number.isFinite(time)?new Date(time).toLocaleString(): 'unknown';
+    return 'Archive '+a.hash.slice(0,12).toUpperCase()+' · '+(a.revision?'Updated ':'Exported ')+date;
+  }
+  function syncLabel(link){
+    if(!link.base)return 'Waiting for archive';
+    return archiveLabel(link.base)+(M.canUpdate(link.base)?' · Update here':M.publisher?' · Assigned to another iPhone':' · Update on iPhone')+' · Saved locally · iCloud delivery unconfirmed';
+  }
+  async function checkArchive(id,compare=false){
+    if(busy){status('Another check is running. Try again shortly.');return}
+    const link=links.get(id);if(!link)return;
+    active=id;
+    let other='';
+    if(compare){
+      other=prompt('Enter the 12-character archive code shown on your other device. This compares saved archives only.');
+      if(other===null)return;
+      other=other.trim().replace(/[- ]/g,'').toUpperCase();
+      if(!/^[0-9A-F]{12}$/.test(other)){status('Enter the 12 letters and digits after Archive.',true);return}
+    }
+    return run(async()=>{
+      tell(id,'Reading the original file again…');
+      link.recheck=0;link.last=null;dirty.add(id);
+      await syncOne(id);
+      if(other){
+        const match=other===link.base.hash.slice(0,12).toUpperCase();
+        const message=match?'Archive codes match. Pending edits are separate.':'Different archive codes. Keep both files and check the iCloud folder before updating.';
+        tell(id,message+' '+messages.get(id),!match);
+        alert(message);
+      }
+    });
+  }
+  async function rememberFloor(id,link){
+    const s=state()[id],base=link.base;
+    if(!s||!base||s.floor?.hash===base.hash)return;
+    const floor={hash:base.hash,seen:base.seen,serial:base.serial,revision:base.revision};
+    s.floor=floor;link.floor=floor;
+    await persist();
+  }
   async function incorporate(id){
+    check(M.canUpdate(links.get(id)?.base),'Use the designated iPhone to update this archive.');
     const link=links.get(id),d=deck(id);
     check(link&&d,'Connect the original deck folder first.');
     check(!studying(),'Return to Decks before updating.');
-    if(!confirm('Update '+link.name+' with available changes and remove only verified update files? Finish syncing iCloud first. Use Update on one device at a time.'))return;
+    if(!confirm('Update '+link.name+' with available changes and remove only verified update files? Finish syncing iCloud first. The first rewrite assigns this archive to this iPhone.'))return;
     tell(id,'Checking changes…');
-    link.last=null;dirty.add(id);await refresh(id);
+    link.recheck=0;link.last=null;dirty.add(id);await refresh(id);
     const g=generation;
     let checked=null;
     const guard=r=>{check(!studying()&&g===generation&&deck(id)===d&&!state()[id].pending&&J.covers(state()[id].seen,r.seen)&&J.covers(r.seen,state()[id].seen)&&(checked===r||!J.diff(J.fingerprints(r.cards),d.cards).length),'Changes arrived during update. Retry from Decks.');checked=r};
     tell(id,'Verifying '+link.name+'…');
     const outcome=await M.update(link,archive,async r=>{
       const copy={...d,cards:r.cards,sourceFileName:link.name,lastCardId:d.cards[d.lastIndex]?.id||null};
-      const out=await saveAllDecksToFile(id,{buildOnly:true,exportFilename:link.name,manual34:{key:link.key,seen:r.seen,receipts:r.receipts,deck:copy}});
+      const out=await saveAllDecksToFile(id,{buildOnly:true,exportFilename:link.name,manual34:{key:link.key,seen:r.seen,receipts:r.receipts,deck:copy,parent:r.baseHash,previousSerial:link.base.serial}});
       return out.blob;
     },guard);
     cache.delete(id);
-    tell(id,'Verified '+link.name+' · '+d.cards.length+(d.cards.length===1?' card · ':' cards · ')+outcome.removed+(outcome.removed===1?' update removed':' updates removed')+(outcome.left?' · '+outcome.left+' unverified or new files retained':' · No updates left locally'));
+    await rememberFloor(id,link);
+    tell(id,(outcome.written?'Updated ':'No rewrite needed · Verified ')+link.name+' · '+d.cards.length+(d.cards.length===1?' card · ':' cards · ')+outcome.removed+(outcome.removed===1?' update removed':' updates removed')+(outcome.left?' · '+outcome.left+' unverified or new files retained':' · No updates left locally')+' · '+syncLabel(link));
   }
   function manual(id){
     if(busy){status('Still checking changes. Try Update again in a moment.');return}
@@ -9558,8 +9612,10 @@ window.F31=(()=>{
     const link=links.get(id),dir=link?.dir,d=deck(id),s=state()[id];
     if(!dir||!d||!s)return;
     const g=generation,prior=cache.get(id);
+    link.floor=s.floor;
     let remote=await M.load(link,archive);
     check(s.baseline===remote.baseline&&J.covers(remote.seen,s.seen),'Journal incomplete or replaced. No changes written.');
+    await rememberFloor(id,link);
     cache.set(id,remote);
     if(prior===remote&&!dirty.has(id)&&!s.pending&&J.covers(s.seen,remote.seen))return;
     if(g!==generation||deck(id)!==d)return;
@@ -9603,7 +9659,7 @@ window.F31=(()=>{
       await persist();renderDecks();refreshAnkiImportDeckOptions();
     }
     if(g===generation)dirty.delete(id);
-    tell(id,d.cards.length+' cards · '+remote.count+' pending updates · '+(remote.held?remote.held+' older files unverified':'Checked locally'));
+    tell(id,d.cards.length+' cards · '+remote.count+' pending updates · '+(remote.held?remote.held+' older files unverified · ':'')+syncLabel(link));
   }
   async function syncOne(id){
     try{await refresh(id)}
@@ -9624,17 +9680,26 @@ window.F31=(()=>{
     text.textContent=messages.get(id)||(links.has(id)?'Checking journal…':'Reconnect Anki folder');
     parent.parentElement.before(text);
     if(links.has(id)){
+      if(M.canUpdate(links.get(id).base)){
       const button=document.createElement('button');button.className='manual34';button.textContent='Update .apkg';
       button.onclick=()=>manual(id);parent.parentElement.before(button);
+      }
+      for(const compare of [false,true]){
+        const control=document.createElement('button');control.type='button';
+        control.textContent=compare?'Compare archive codes':'Check archive now';
+        control.className='text-xs text-indigo-300 p-2 underline';
+        control.onclick=()=>checkArchive(id,compare);
+        if(compare)parent.appendChild(control);else parent.parentElement.before(control);
+      }
       if(!native){
         const recovery=document.createElement('button');recovery.className='text-xs text-indigo-300 p-2';
-        recovery.textContent='Download pre-update backup';recovery.onclick=()=>run(()=>downloadRollback(id));parent.appendChild(recovery);
+        recovery.textContent='Download previous desktop backup';recovery.onclick=()=>run(()=>downloadRollback(id));parent.appendChild(recovery);
       }
     }
   }
   function boot(){
     ready=true;
-    status((native||window.showDirectoryPicker)?'Connect your Anki folder. Changes save separately until you press Update .apkg.':'Local study only. Use the V34 app or desktop Chrome or Edge for folder updates.');
+    status((native||window.showDirectoryPicker)?'Connect your Anki folder. Changes save separately. Only the iPhone app can update the original .apkg.':'Local study only. Use the V35 app or desktop Chrome or Edge for folder updates.');
     $('open31').onclick=()=>$('files31').click();
     $('files31').onchange=e=>{
       const f=e.target.files[0];e.target.value='';
@@ -9661,7 +9726,7 @@ window.F31=(()=>{
       }
       renderDecks();setTimeout(all,0);
     });
-    document.addEventListener('visibilitychange',()=>{clearTimeout(timer);all()});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)for(const link of links.values())link.recheck=0;clearTimeout(timer);all()});
     setInterval(()=>{if(!document.hidden)all()},15000);
   }
   function forget(id){

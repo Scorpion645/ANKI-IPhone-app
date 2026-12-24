@@ -1,6 +1,0 @@
-PASS manual merge, conflicts, missing prerequisites, failed write/readback, late event, cleanup retry, duplicate
-PASS legacy replay, unverifiable retention, tampering, two writers, peer reload and delayed edit
-Desktop link mock Echo · Verified Echo.apkg · 1 card · 1 update removed · No updates left locally
-Apple link mock Echo · Verified Echo.apkg · 1 card · 1 update removed · No updates left locally
-PASS 51 cards, change bytes 659 apkg bytes 49991331
-PASS 32 cards, change bytes 568 apkg bytes 43451671

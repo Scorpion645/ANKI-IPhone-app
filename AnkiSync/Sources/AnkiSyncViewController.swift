@@ -79,6 +79,20 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
     private var versionCommitBusy = false
 
 
+    private lazy var publisher35: String? = {
+        guard UIDevice.current.userInterfaceIdiom == .phone,
+              UIDevice.current.model == "iPhone",
+              !ProcessInfo.processInfo.isiOSAppOnMac else { return nil }
+        let defaults = UserDefaults.standard
+        let key = "AnkiSyncPublisher35"
+        if let stored = defaults.string(forKey: key), let uuid = UUID(uuidString: stored) {
+            return uuid.uuidString
+        }
+        let uuid = UUID().uuidString
+        defaults.set(uuid, forKey: key)
+        return uuid
+    }()
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 15/255, green: 23/255, blue: 42/255, alpha: 1)
@@ -86,6 +100,10 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
         config.websiteDataStore = WKWebsiteDataStore.default()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.userContentController.add(self, name: "AnkiNativeBridge")
+        if let publisher = publisher35 {
+            let script = "Object.defineProperty(window,'ankiPublisher35',{value:'\(publisher)'})"
+            config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -135,8 +153,12 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
               let obj = message.body as? [String: Any],
               let id = obj["id"] as? String,
               let action = obj["action"] as? String else { return }
+        if ["remove34","linkFile","beginWrite","writeChunk","completeWrite","abortWrite"].contains(action), publisher35 == nil {
+            reply(id, error: "Only the designated iPhone can update the archive or remove merged changes.")
+            return
+        }
         guard ["chooseFolder","stat34","remove34","listFiles","readFile","journalList","journalRead","journalBegin","journalChunk","journalCommit","journalAbort","linkFile","beginWrite","writeChunk","completeWrite","abortWrite","exportBegin","exportChunk","exportCommit","exportAbort"].contains(action) else {
-            reply(id, error: "Unsupported V34 bridge request"); return
+            reply(id, error: "Unsupported V35 bridge request"); return
         }
         switch action {
         case "stat34", "remove34":

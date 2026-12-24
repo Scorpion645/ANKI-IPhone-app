@@ -1,6 +1,9 @@
 const fs=require('fs'),assert=require('node:assert/strict'),vm=require('node:vm'),{DatabaseSync}=require('node:sqlite'),os=require('os');
-const html=fs.readFileSync('release/index.html','utf8');
-for(const h of [html,fs.readFileSync('release/apple/AnkiSync/Resources/AnkiSync.html','utf8')])for(const m of h.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g))if(!m[1].includes('application/json'))new vm.Script(m[2]);
+const web=fs.readFileSync('release/index.html','utf8');
+let html=fs.readFileSync('release/apple/AnkiSync/Resources/AnkiSync.html','utf8');
+const ios=html,owner=crypto.randomUUID();
+global.AnkiNative={};global.ankiPublisher35=owner;
+for(const h of [web,fs.readFileSync('release/apple/AnkiSync/Resources/AnkiSync.html','utf8')])for(const m of h.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g))if(!m[1].includes('application/json'))new vm.Script(m[2]);
 global.window=global;global.JSZip=require('jszip');global.ankiIsStarDeck=()=>false;
 global.initSqlJs=async()=>({Database:class{
  constructor(){this.dir=fs.mkdtempSync(os.tmpdir()+'/anki-');this.path=this.dir+'/c';this.db=new DatabaseSync(this.path)}
@@ -16,7 +19,7 @@ evalPart('async function ankiReadImportLinkedState','const ANKI_SOURCE_FOLDER_KE
 global.J=Journal33;global.check=J.check;evalPart('async function archive(file,name)','async function local(a,');
 const M=Manual34,dev='device-'+'b'.repeat(32),other='device-'+'c'.repeat(32),key='deck-'+'a'.repeat(16),name='Echo.apkg';
 const cards=[{id:'1',front:'question',back:'answer'}];
-function build(r,k=key){return saveAllDecksToFile('x',{buildOnly:true,exportFilename:name,manual34:{key:k,receipts:r.receipts,seen:r.seen,deck:{name:'Echo',sourceFileName:name,cards:r.cards}}}).then(x=>x.blob)}
+function build(r,k=key){return saveAllDecksToFile('x',{buildOnly:true,exportFilename:name,manual34:{previousSerial:r.previousSerial,parent:r.baseHash,key:k,receipts:r.receipts,seen:r.seen,deck:{name:'Echo',sourceFileName:name,cards:r.cards}}}).then(x=>x.blob)}
 function store(blob){
  const map=new Map();let clock=1;
  const file={async getFile(){return new File([blob],name,{lastModified:clock})},async createWritable(){let draft;return {async write(b){draft=b},async close(){blob=draft;clock++},async abort(){}}}};
@@ -24,16 +27,22 @@ function store(blob){
  if(!map.has(n)&&!create)throw new DOMException('Missing','NotFoundError');
  return {getFile:async()=>new Blob([map.get(n)||'']),createWritable:async()=>{let tmp;return {write:async s=>tmp=s,close:async()=>map.set(n,tmp),abort:async()=>{}}}}
  }};
+ file.replace=async(b,h)=>{assert.equal(await M.digest(await file.getFile()),h);const w=await file.createWritable();await w.write(b);await w.close()};
+ dir.removeVerified=async n=>dir.removeEntry(n);
  return {name,file,dir}
 }
 const dbMap=new Map();function mockTx(){const tx={objectStore:()=>({put(v,k){dbMap.set(k,v);return {result:k}},get(k){let r={result:dbMap.get(k)};queueMicrotask(()=>r.onsuccess?.());return r}})};queueMicrotask(()=>tx.oncomplete?.());return tx}
-async function controller(base,apple){
+async function controller(base,apple,phone=false){
+ html=apple?ios:web;
+ delete global.AnkiNative;
+ global.ankiPublisher35=phone||!apple?owner:undefined;
  const link=store(base);
  const folder={name:'Anki',async *entries(){yield [name,{...link.file,kind:'file'}]},async getDirectoryHandle(){return {async getDirectoryHandle(){return link.dir}}}};
  const els={},nothing=()=>{},element=()=>({classList:{contains:()=>true},dataset:{},replaceChildren:nothing});
  Object.assign(global,{document:{getElementById:k=>els[k]??=element(),createElement:element,addEventListener:nothing},Option:class{},setInterval:nothing,confirm:()=>true,appState:{decks:{},categories:[]},idbDB:{transaction:mockTx},indexedDB:{open:()=>{const r={};queueMicrotask(()=>r.onerror());return r}},
  showDirectoryPicker:async()=>folder,ankiUXWrite:nothing,ankiUXOrderKey:'order',ankiUXDeckOrder:()=>[],switchTab:nothing,renderDecks:nothing,renderCategories:nothing,refreshAnkiImportDeckOptions:nothing,saveLocalState:async()=>{F31.changed();return true}});
  if(apple)global.AnkiNative={chooseFolder:nothing,listFiles:async()=>[name],file34:()=>link.file,link34:(p,key)=>({...link,key})};
+ evalPart('globalThis.Manual34=', 'window.F31=');
  evalPart('window.F31=(()=>{','</script>');
  F31.boot();const msg=()=>els.status31.textContent;
  assert(await els.folder31.onclick(),msg());
@@ -41,6 +50,13 @@ async function controller(base,apple){
  assert.equal(d.cards.length,1);
  d.cards[0].back='new data';await saveLocalState();assert(await F31.home(),msg());assert.equal(link.dir.map.size,1,msg());
  assert.equal(await M.digest(base),await M.digest(await link.file.getFile()));
+ assert.equal(els.merge31.hidden,!phone);
+ if(!phone){
+   await assert.rejects(Manual34.update(link,archive,build,()=>{}),/designated iPhone/);
+   assert.equal(link.dir.map.size,1);
+   assert.equal(await M.digest(base),await M.digest(await link.file.getFile()));
+   console.log('PASS',apple?'iPad':'Desktop','edit published, merge hidden and blocked, original and update intact');return
+ }
  assert(await els.merge31.onclick(),msg());assert.equal(link.dir.map.size,0,msg());
  assert.equal((await archive(await link.file.getFile(),name)).cards[0].back,'new data');
  console.log(apple?'Apple link mock':'Desktop link mock',msg());
@@ -83,7 +99,42 @@ async function main(){
  const delayed=J.make(key,other,{[other]:1},J.diff(J.fingerprints(cards),[{...cards[0],back:'offline edit'}]));await J.publish(two.dir,delayed);
  assert.equal((await M.load(peer,archive)).cards[0].back,'offline edit');
  console.log('PASS legacy replay, unverifiable retention, tampering, two writers, peer reload and delayed edit');
- await controller(base,false);await controller(base,true);
+ const reviewed=n=>Array.from({length:42},(_,i)=>({id:'c'+i,front:'Q'+i,back:'A'+i,...(i<n?{reviewData:{reviewCount:1,lastReviewedAt:1700000000000,dueAt:i===33?2000000000000:1}}:{})}));
+ const initial=await build({cards:reviewed(33),seen:{},receipts:{}});
+ const pc=store(initial),ipad=store(initial);
+ const change34=J.make(key,dev,{},J.diff(J.fingerprints(reviewed(33)),reviewed(34)));
+ await J.publish(pc.dir,change34);await run(pc);
+ const updated=await pc.file.getFile();
+ const padded=async f=>{
+   const arr=new Uint8Array(await f.arrayBuffer()),extra=65536-arr.length;
+   assert(extra>0);
+   new DataView(arr.buffer).setUint16(arr.length-2,extra,true);
+   return new File([arr,new Uint8Array(extra)],name,{lastModified:1});
+ };
+ const stale=await padded(initial),fresh=await padded(updated);
+ let delivered=stale,cached=stale;
+ ipad.file.getFile=async(force=false)=>{if(force)cached=delivered;return cached};
+ const count=r=>r.cards.filter(c=>c.reviewData?.reviewCount).length;
+ assert.equal(count(await M.load(ipad,archive)),33);
+ const oldHash=ipad.base.hash;delivered=fresh;
+ assert.equal(count(await M.load(ipad,archive)),33);
+ ipad.recheck=0;
+ assert.equal(count(await M.load(ipad,archive)),34);assert.notEqual(oldHash,ipad.base.hash);
+ assert.equal(ipad.base.serial,2);
+ const floor={hash:ipad.base.hash,serial:ipad.base.serial,revision:ipad.base.revision,seen:ipad.base.seen};
+ delivered=stale;
+ await assert.rejects(run(ipad),/Older or divergent/);
+ const restarted={...store(initial),floor};
+ await assert.rejects(run(restarted),/Older or divergent/);
+ assert.equal(await M.digest(await restarted.file.getFile()),await M.digest(initial));
+ const twin=store(await build({cards:reviewed(34),seen:{[dev]:1},receipts:{},previousSerial:1}));
+ twin.floor=floor;await assert.rejects(run(twin),/Conflicting archive/);
+ console.log('PASS 42 cards, 33 to 34 studied after delivery, identical size and timestamp, rollback blocked after restart, sibling archive blocked');
+ global.ankiPublisher35=crypto.randomUUID();
+ evalPart('globalThis.Manual34=', 'window.F31=');
+ await assert.rejects(Manual34.update(x,archive,build,()=>{}),/Another iPhone/);
+ console.log('PASS second iPhone blocked');
+ await controller(base,false);await controller(base,true);await controller(base,true,true);
  if(process.argv.includes('--real'))for(const f of fs.readdirSync('upload').filter(n=>n.endsWith('.apkg'))){
  const t=store(new Blob([fs.readFileSync('upload/'+f)]));const a=await M.load(t,archive);
  const next=a.cards.slice();next[0]={...next[0],front:next[0].front+' TEST'};

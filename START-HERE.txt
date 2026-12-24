@@ -1,22 +1,17 @@
-AnkiSync V34  |  Manual updates
+AnkiSync V35  |  Update the original on your iPhone
 
-Moving from V25 or V33
-1. On the device with your latest cards and reviews, export a separate backup before upgrading. Keep the old installation and the backup. Wait for iCloud to finish downloading the Anki folder on the other devices. Close older versions. They expect a permanent history and cannot safely share a folder after V34 removes merged updates.
-2. First try a separate test folder with a COPY of the latest single-deck AnkiSync .apkg. Include a copy of AnkiSync-Changes if you want to test earlier edits. Don't select a backup in place of the original. Verify the expected card count, recent edits and review dates. For a 51-card deck, stop if you see only 32.
-3. Use the same Anki root folder and original on each V34 device. Select Connect Anki folder, then choose the deck. Repeat once for each original. If a browser asks again after you reopen, reconnect the folder.
-4. Open local copy and Recover previous are for local study or recovery. Recover previous reads V25 on Apple or V33 Web if available in the same browser storage. They do not automatically link a local deck. To use an ordinary Anki package or a newly created deck, import it or create it, export a separate single-deck AnkiSync copy, then connect its folder.
+Before switching
+Keep separate backups of both Starred Cards files and AnkiSync-Changes outside the shared folder. Keep the old app installed and close older versions. Check both copies independently for recent reviews and edits. A higher studied count alone cannot establish which copy includes all edits. V35 does not reconcile duplicate archives. Test on a copy in a separate folder first.
 
+Installation
+iPhone and iPad use the same build. Use the complete source package or replace all three files from the patch in the corresponding paths of your V34.1 or V34.2 iOS project. Keep your existing bundle ID and signing team. Build and sign the IPA and install over the existing app on both devices. Replacing just the HTML cannot enable iPhone publishing.
+Mac and Windows use the extracted HTML in Chrome or Edge. The launchers are optional. Keep backups before switching files because browser storage and permissions may change.
+ 
 Daily use
-• Keep the app open until it shows the pending update count. Edits, new cards, deletions and reviews write changes to AnkiSync-Changes under the deck key. A change to a field with a large image may itself be large. Display settings, local deck names, independent Starred Cards and the study cursor are not shared as card edits.
-• Other open V34 apps check locally about every 15 seconds. Return to Decks to apply incoming changes. iCloud delivery is separate and can be delayed. A matching count alone does not prove matching contents.
-• When ready, finish editing, wait for iCloud, then press Update .apkg on the deck tile on ONE device. Confirm the exact filename. Keep the app open through verification and cleanup. It rebuilds the AnkiSync deck, checks its cards and progress, replaces the original, reads it back, then removes verified updates. No timer, exit or five-file threshold rewrites the original.
-• Wait for the new original and deletions to reach all devices before updating on another device. Concurrent offline replacements cannot be coordinated by this app. If another change arrives, it stays pending for the next update. If only cleanup was interrupted, press Update .apkg again after iCloud settles.
-• With all V34 changes merged, the original is the only deck data file V34 leaves in the shared folder for that deck. Empty folders may remain. V25 manifests, session records, independent archive backups, unknown files and historical changes that cannot be verified are preserved. Do not manually delete them to clear a warning.
-• On a conflict or missing change, stop editing the deck, export local backup copies on each device and allow iCloud to finish. Do not reset or delete your original. A conflicting edit requires reconciliation. Keep backups outside the shared folder.
-• This is an AnkiSync snapshot exporter. It rebuilds the Anki database from AnkiSync cards, not every third-party Anki template, add-on, attachment or scheduling field. Retain an original backup. Review and image data inside AnkiSync cards are included.
+1. Choose Connect Anki folder on every device and pick the same iCloud folder and exact original AnkiSync .apkg. Open local copy is for independent use. Check archive codes and review counts before studying.
+2. Study or edit on any linked device. Return to Decks with the app open to share changes. Check archive now refreshes the local view. Allow iCloud time to deliver changes. Compare the latest edit on the iPhone before updating.
+3. Only on your iPhone, tap Update .apkg and confirm the filename. Keep the app open until verification completes. The first successful rewrite records this installation's random ID inside the deck. A different ID cannot update that archive through V35. Preserve your app installation. Reinstalling or changing phones may require recovery. There is no automatic ownership transfer.
+4. The iPhone checks the saved archive locally before removing verified changes. This does not confirm iCloud delivery. Wait for other devices to receive the new archive and check matching archive codes. New, conflicting or unverifiable changes and unrelated files are preserved. Empty folders can remain.
+5. If codes or reviews disagree, stop updating and keep all copies. Never use Export to overwrite your shared original. Other apps and older versions can still overwrite files. V35 cannot lock iCloud against external writes or coordinate two offline first-time publishers.
 
-Desktop and HTML
-Extract the package. Use Start-Windows.cmd or Start-Mac.command, or open AnkiSync-V34.html in desktop Chrome or Edge. These are browser launchers. No local server is required. The page uses internet-hosted libraries for styling, ZIP and SQLite. Use trusted decks and a dedicated folder. Allow read/write access. A verified pre-update copy is saved in local browser storage before replacement. Find Download pre-update backup in More Tools. Clearing site data or switching profiles can remove access to this backup. If the folder picker is unavailable, local study is still possible.
-
-Apple
-The separate Apple source package includes native Files access for iPhone and iPad. The standalone HTML on mobile is for local use when folder access is unavailable. The new Apple bridge requires a rebuilt, signed app. An HTML-only upgrade of V25 cannot enable verified deletion.
+AnkiSync rebuilds decks from its own snapshots. Retain backups of any original Anki packages that use third-party templates or scheduling fields. The software has been tested with simulated file adapters. Test device signing, iCloud delivery and storage on copies before using your actual deck.
