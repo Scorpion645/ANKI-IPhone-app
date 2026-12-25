@@ -2,7 +2,13 @@
 
 <html lang="en">
 <head>
-<meta name="ankisync-ui-revision" content="39"><meta name="theme-color" content="#10182c">
+<meta name="referrer" content="no-referrer">
+<script>
+window.shared37=true;window.prefix37='AS37-volatile';
+window.storage37={getItem:()=>null,setItem(){},removeItem(){}};
+addEventListener('pageshow',event=>{if(event.persisted)location.reload()});
+</script>
+<meta name="ankisync-ui-revision" content="40"><meta name="theme-color" content="#10182c">
 <script>window.AnkiIndependentMode=()=>true;</script>
 <script id="ankisync-ios-native-file-bridge">
 /* Native-only extension. It does not modify card formatting or review logic. */
@@ -16,12 +22,7 @@
   function call(action,extra={}) {
     const id='native_'+(++counter);
     return new Promise((resolve,reject)=>{
-      let timeout=null;
-      const settle=fn=>value=>{if(timeout!==null)clearTimeout(timeout);fn(value);};
-      pending.set(id,{resolve:settle(resolve),reject:settle(reject),chunks:[],received:0,name:''});
-      if(/^journal/.test(action)||action==='status')timeout=setTimeout(()=>{
-        const item=pending.get(id);if(!item)return;pending.delete(id);item.reject(new Error('iCloud response timed out; will retry when available.'));
-      },action==='journalRead'||action==='journalCommit'?180000:60000);
+      pending.set(id,{resolve,reject});
       try{channel.postMessage({id,action,...extra});}
       catch(err){const item=pending.get(id);pending.delete(id);item?.reject(err);}
 
@@ -29,42 +30,12 @@
   }
   const native={
     available:true,
-    chooseFolder:()=>call('chooseFolder'),
-    status:()=>call('status'),
-    listFiles:()=>call('listFiles'),
-    readFile:(path,knownHash='')=>call('readFile',{path,knownHash}),
-    renameFile:(deckId,path,newName)=>window.AnkiIndependentMode()?Promise.reject(Error('Independent mode: original filename protected')):call('renameFile',{deckId,path,newName}),
-    // The installed native IPA already supports linkFile. Re-linking to the
-    // SAME authorized source creates a fresh SHA-256 recovery backup and
-    // safely advances the compare-and-swap hash. No Swift upgrade is needed.
-    advanceLink:(deckId,path)=>call('linkFile',{deckId,path}),
+    openDropbox:url=>call('openDropbox',{url}),
+    secure37:(operation,value)=>call('secure37',{operation,value}),
+    signIn37:url=>call('authorize37',{url,ephemeral:!document.getElementById('personal37').checked}),
     __deliver:(message)=>{
       if(!message||typeof message.id!=='string') return;
       const item=pending.get(message.id);if(!item)return;
-      if(message.kind==='start') {
-        if(!Number.isSafeInteger(message.size)||message.size<0||message.size>MAX_BYTES){
-          pending.delete(message.id);item.reject(new Error('Selected .apkg is too large for this bridge (512 MB maximum).'));return;
-        }
-        item.name=message.name;item.size=message.size;
-        return;
-      }
-      if(message.kind==='chunk'){
-        try{
-          const raw=atob(message.data);
-          const bytes=new Uint8Array(raw.length);
-          for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
-          item.received+=bytes.length;
-          if(item.received>MAX_BYTES || (item.size!==undefined&&item.received>item.size))throw new Error('Native file transfer exceeded its expected size');
-          item.chunks.push(bytes);
-        }catch(err){pending.delete(message.id);item.reject(err);}
-        return;
-      }
-      if(message.kind==='complete'){
-        pending.delete(message.id);
-        if(item.received!==item.size){item.reject(new Error('Incomplete original file transfer; nothing was imported.'));return;}
-        item.resolve(new File(item.chunks,item.name,{type:'application/octet-stream'}));
-        return;
-      }
       if(message.kind==='result') {
         pending.delete(message.id);
         if(message.ok)item.resolve(message.data);
@@ -73,7 +44,7 @@
     }
   };
   // Save As: export a separate .apkg with a true native Files destination picker.
-  // Does not overwrite the linked original or affect iCloud change-journal state.
+  // Does not overwrite the linked original or affect Dropbox change-journal state.
   native.exportApkg=async function(blob,filename){
     const raw=new Uint8Array(await blob.arrayBuffer());
     if(raw.length<100 || raw.length>MAX_BYTES)throw new Error('The export package is empty or too large.');
@@ -92,78 +63,13 @@
       throw err;
     }
   };
-  // iOS-only authorized links. A green dot means the original file has been
-  // linked and a SHA-256-verified recovery archive has actually been stored.
-  // Immutable iCloud change journal file API (native iOS only).
-  native.journalList=key=>call('journalList',{key});
-  native.journalRead=async(key,name)=>(await call('journalRead',{key,name})).text();
-  native.journalWrite=async function(key,name,text){
-    const raw=new TextEncoder().encode(text);
-    if(!raw.length||raw.length>64*1024*1024)throw Error('Journal record exceeds 64 MB; no write performed.');
-    const transferId='journal_'+(++counter);
-    try{
-      await call('journalBegin',{key,name,transferId,size:raw.length});
-      for(let i=0;i<raw.length;i+=48*1024){
-        const slice=raw.subarray(i,i+48*1024);let binary='';
-        for(let j=0;j<slice.length;j++)binary+=String.fromCharCode(slice[j]);
-        await call('journalChunk',{transferId,data:btoa(binary)});
-      }
-      return await call('journalCommit',{transferId});
-    }catch(err){void call('journalAbort',{transferId}).catch(()=>{});throw err;}
-  };
-  // Separate, create-only native archive version transport. No original links.
-  native.file34=path=>{
-    let cached,stamp,known,confirmed;
-    return {
-      rememberHash(file,hash){if(file===cached)known=hash},
-      confirmed(file,hash){return !!hash&&file===cached&&confirmed===hash},
-      async getFile(force=false,baseHash){
-        confirmed=null;
-        const stat=await call('stat34',{path});
-        if(force||!cached||stat!==stamp){
-          const ask=cached&&force&&baseHash&&known===baseHash?known:'';
-          const f=await native.readFile(path,ask);
-          if(await call('stat34',{path})!==stat)throw Error('File changed while reading. Retry.');
-          if(ask&&f?.unchanged===ask&&known===ask&&cached){
-            confirmed=ask;stamp=stat;return cached;
-          }
-          if(!(f instanceof File))throw Error('Unexpected archive response. Retry.');
-          known=null;cached=new File([f],f.name,{lastModified:Date.now()});stamp=stat;
-        }
-        return cached;
-      },
-      async replace(blob,expectedHash,verify){
-        const deckId='manual34:'+path, transferId=crypto.randomUUID();
-        const linked=await native.advanceLink(deckId,path);
-        if(linked.sha256!==expectedHash)throw Error('Original changed. Retry.');
-        try{
-          await call('beginWrite',{deckId,transferId,path,expectedHash,size:blob.size});
-          for(let i=0;i<blob.size;i+=49152){
-            const chunk=new Uint8Array(await blob.slice(i,i+49152).arrayBuffer());
-            let text='';for(const b of chunk)text+=String.fromCharCode(b);
-            await call('writeChunk',{transferId,data:btoa(text)});
-          }
-          await verify?.();
-          await call('completeWrite',{transferId});
-        }catch(e){await call('abortWrite',{transferId}).catch(()=>{});throw e}
-        finally{cached=null;known=null;confirmed=null}
-      }
-    }
-  };
-  native.link34=(path,key)=>({key,path,name:path.split('/').pop(),file:native.file34(path),dir:{
-    async *keys(){yield* await native.journalList(key)},
-    async getFileHandle(name){return {getFile:async()=>new Blob([await native.journalRead(key,name)])}},
-    async publish(name,text){await native.journalWrite(key,name,text)},
-    async releaseNotice(name){await call('release39',{key,name})},
-    async removeVerified(name,expected,original){await call('remove34',{key,name,path,expected,original})}
-  }});
   window.AnkiNative=native;
 })();
 </script>
 
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
-  <title>AnkiSync v39.3 — iCloud Drive</title>
+  <title>AnkiSync v40 — Dropbox</title>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
@@ -1619,8 +1525,6 @@ root.ankiCompactCheck=()=>{
 .anki-deck-tile .anki-plain-sync {margin:4px 0 0;line-height:1.45;overflow-wrap:anywhere;}
 .anki-deck-tile .anki-deck-tools-content button {min-height:34px;max-width:100%;overflow-wrap:anywhere;}
 .anki-deck-tile .anki-deck-tools-content details {overflow-wrap:anywhere;}
-#ankiSimplePublisher {display:none!important;} 
-body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!important;}
 #toastContainer {right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));width:min(360px,calc(100vw - 24px));}
 #toastContainer .toast-message {animation:slideInUp .2s ease;display:flex;align-items:flex-start;gap:12px;line-height:1.4;overflow-wrap:anywhere;white-space:normal;padding:10px 12px;font-weight:500;}
 #toastContainer .toast-message span {flex:1;min-width:0;}
@@ -1649,10 +1553,39 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
 #ankiReadImageZoom .anki-zoom-scroll.anki-image-panning { cursor:grabbing; user-select:none; }
 </style>
 </head>
-<body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col font-sans antialiased selection:bg-indigo-500 selection:text-white">
+<body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col font-sans antialiased selection:bg-indigo-500 selection:text-white"><style>
+#gate37{position:fixed;inset:0;z-index:2147483600;overflow:auto;background:radial-gradient(ellipse at 50% 0%,#222849,#0c1324 70%);color:#eff4ff;display:grid;align-items:center;padding:24px;font:15px/1.5 system-ui;text-align:left}
+#gate37[hidden]{display:none!important}
+#gate37 section{box-sizing:border-box;margin:auto;width:min(100%,420px);padding:30px;border-radius:24px;background:#19243a;border:1px solid #31405b;box-shadow:0 28px 60px #06091155}
+#gate37 h1{font:700 28px/1.3 system-ui;letter-spacing:-1px;margin:12px 0}
+#gate37 small{color:#aabbd4;font-size:13px}
+#gate37 button{display:block;width:100%;border:0;cursor:pointer;background:#5447e8;color:white;border-radius:12px;font-weight:650;padding:13px 10px;margin:16px 0 0}
+#gate37 button:disabled{opacity:.5}
+#gate37 .sub37{background:transparent;border:1px solid #465475;margin-top:8px;color:#ced8eb}
+#gate37 label{display:block;margin-top:24px}
+#gate37 input[type=checkbox]{width:17px;height:17px;vertical-align:middle;accent-color:#7966f8}
+#gate37 summary{cursor:pointer;margin-top:18px;color:#b1bfd5;font-size:13px}
+#gate37 input[type=text]{width:100%;padding:9px;color:white;background:#10182c;border-radius:8px}
+#notice37{color:#92eddb;margin-top:16px;overflow-wrap:anywhere}
+#tools31 #signal37{color:#9cdace;font-size:12px}
+</style>
+<div id="gate37" role="dialog" aria-label="AnkiSync access" aria-modal="true"><section>
+<svg width="46" height="46" viewBox="0 0 46 46"><rect width="46" height="46" rx="14" fill="#7359ea"/><path d="M9 17 23 10 37 17 23 24Z" fill="white"/><path d="m10 23 13 7 13-7M10 29l13 7 13-7" fill="none" stroke="white" stroke-width="3" stroke-linejoin="round"/></svg>
+<h1>AnkiSync <small>V40 · Dropbox</small></h1>
+<p>Study across devices. Update the original deck here after your devices finish syncing.</p>
+<label><input type="checkbox" id="personal37"> Remember me on this personal device</label>
+<small id="privacy37">Shared computer · Decks stay in memory for this tab. Sign out when finished.</small>
+<button id="go37" disabled>Continue with Dropbox</button>
+<button id="local37" class="sub37">Open local files only</button>
+<div role="status" id="notice37"></div>
+<details><summary>Connection settings</summary>
+<label>Public Dropbox app key<input id="key37" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" value="dtn5ak55j4t19cp"></label>
+<button id="manual37" class="sub37">Use a one-time code instead</button>
+<button id="forget37" class="sub37">Forget saved sign-in</button>
+</details>
+</section></div>
 
-  <style>#cloudNotice39:not([hidden]){position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));z-index:2147483646;background:#fff4d4;color:#63380a;border:1px solid #ebad36;box-shadow:0 4px 20px #0003;border-radius:14px;font:600 15px/1.4 system-ui;padding:14px 20px;width:min(92vw,680px);overflow-wrap:anywhere;pointer-events:none}.manual34:disabled{opacity:.6;cursor:wait}</style>
-  <div id="cloudNotice39" hidden role="status" aria-live="polite"></div>
+
   <header id="appHeader" class="bg-slate-800/80 backdrop-blur border-b border-slate-700 sticky top-0 z-50 transition-all duration-300">
     <div class="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
       <div class="flex items-center space-x-3 cursor-pointer" onclick="switchTab('decks')">
@@ -1663,7 +1596,7 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
         <span id="ankisyncDisplayedRevision" class="text-xs font-semibold text-slate-400 whitespace-nowrap" aria-label="AnkiSync interface revision"></span>
         <script id="ankisync-display-revision">
                 const revision = document.querySelector('meta[name="ankisync-ui-revision"]').content;
-                document.getElementById('ankisyncDisplayedRevision').textContent = 'v' + revision + '.3' + (window.AnkiNative?' iOS · iCloud':' Web · iCloud');
+                document.getElementById('ankisyncDisplayedRevision').textContent = 'v' + revision + ' iOS · Dropbox';
               </script>
       </div>
 
@@ -1702,17 +1635,18 @@ body:has(#view-study:not(.hidden)) #tools31{margin:0 0 6px}
 .manual34 {background:#087f68;color:white;font-weight:600;border-radius:12px;padding:10px 14px}
 .manual34 {width:100%;font-size:14px;margin:2px 0 12px}
 .manual34:hover {background:#096655}
+.manual34:disabled{background:#475569;cursor:wait}
+#notice40:not([hidden]){position:fixed;z-index:200000;bottom:calc(14px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);max-width:min(94vw,620px);background:#172337;border:1px solid #d1a755;border-radius:14px;padding:12px 16px;box-shadow:0 5px 20px #0005;text-align:center;overflow-wrap:anywhere;pointer-events:none}
 #tools31{flex-wrap:wrap}#tools31 output{overflow-wrap:anywhere}
 </style><section id="tools31">
   <output id="status31" role="status" aria-live="polite">Loading library…</output>
   <input type="file" id="files31" accept=".apkg" hidden>
-  <button id="recover34">Recover previous</button>
+  <div id="notice40" hidden role="status" aria-live="polite" style="color:#fbbf24;font-weight:600;width:100%"></div>
+  <span id="signal37" role="status"></span>
   <button id="open31">Open local copy</button>
-  <button id="folder31" hidden>Connect iCloud folder</button>
-  <select aria-label="Linked deck" id="deck32" hidden style="max-width:240px;color:inherit;background:inherit"></select>
+  <button id="folder31" hidden>Connect Dropbox</button>
+  <button id="logout36" hidden>Sign out</button>
 
-
-  <button id="leave31" hidden>Disconnect</button>
 </section>
     <div id="appTabBar" class="flex bg-slate-800/90 p-1.5 rounded-2xl border border-slate-700/60 mb-6 shadow-lg overflow-x-auto transition-all duration-300">
       <button onclick="switchTab('decks')" id="tab-btn-decks" class="tab-btn flex-1 min-w-[90px] py-2.5 px-3 rounded-xl font-medium text-sm flex items-center justify-center space-x-2 transition-all duration-200 bg-indigo-600 text-white shadow">
@@ -3153,8 +3087,10 @@ function promptCreateDeck() {
     let sketchTool = 'pen';
 
     window.addEventListener('DOMContentLoaded', async () => {
-      if(navigator.locks && !await new Promise(resolve=>{
-        navigator.locks.request('AnkiSync34-library',{ifAvailable:true},lock=>{
+      await Dropbox36.start();
+      if(!window.shared37)window.storage37=localStorage;
+      if(!window.shared37&&navigator.locks && !await new Promise(resolve=>{
+        navigator.locks.request(window.prefix37+'-library',{ifAvailable:true},lock=>{
           resolve(!!lock);
           if(lock)return new Promise(()=>{});
         }).catch(()=>resolve(true));
@@ -3164,7 +3100,7 @@ function promptCreateDeck() {
         document.getElementById('status31').textContent='AnkiSync is open in another tab. Close it and reload here.';
         return;
       }
-      const storageReady=await initIndexedDB();
+      const storageReady=window.shared37||await initIndexedDB();
       await loadStateFromIDB();
       if(!storageReady) console.warn('Persistent browser storage unavailable; progress may not survive closing the page.');
       loadEmbeddedStudyBackup();
@@ -3178,7 +3114,7 @@ function promptCreateDeck() {
       F31.boot();
 
       window.addEventListener('storage', (e) => {
-        if (e.key === 'V39-iCloud:anki_shared_clipboard') {
+        if (e.key === 'V34-Web:anki_shared_clipboard') {
           checkPasteVisibility();
         }
       });
@@ -3203,7 +3139,7 @@ function promptCreateDeck() {
         const watchdog = setTimeout(() => finish(false,
           new Error('IndexedDB did not open within 5 seconds; another tab or browser storage policy may be blocking it.')), 5000);
         try {
-          request = indexedDB.open('AnkiSyncDB-V39-iCloud', 1);
+          request = indexedDB.open('AnkiSyncDB-'+window.prefix37, 1);
           request.onerror = () => finish(false, request.error || new Error('IndexedDB open request failed'));
           request.onblocked = () => finish(false, new Error('IndexedDB upgrade blocked by another open tab'));
           request.onsuccess = e => {
@@ -3242,14 +3178,14 @@ function promptCreateDeck() {
     async function ankiReadBrowserBackup() {
       const candidates=[];
       try {
-        const legacy=localStorage.getItem('V39-iCloud:' + ANKI_BROWSER_BACKUP_KEY);
+        const legacy=window.storage37.getItem(window.prefix37+':' + ANKI_BROWSER_BACKUP_KEY);
         if (legacy) {
           const parsed=JSON.parse(legacy);
           if (ankiValidStoredState(parsed)) candidates.push(parsed);
         }
       } catch(error) { console.warn('Could not read older browser backup:',error); }
       try {
-        const compressed=localStorage.getItem('V39-iCloud:' + ANKI_BROWSER_COMPRESSED_BACKUP_KEY);
+        const compressed=window.storage37.getItem(window.prefix37+':' + ANKI_BROWSER_COMPRESSED_BACKUP_KEY);
         if (compressed) {
           const envelope=JSON.parse(compressed);
           if (envelope.__ankiStorageFormat !== 'gzip-base64-v1' || !envelope.data)
@@ -3272,7 +3208,7 @@ function promptCreateDeck() {
       try {
         const value = serialized === null ? JSON.stringify(snapshot) : serialized;
         if (value.length > ANKI_BROWSER_BACKUP_MAX_CHARS) return false;
-        localStorage.setItem('V39-iCloud:' + ANKI_BROWSER_BACKUP_KEY, value);
+        window.storage37.setItem(window.prefix37+':' + ANKI_BROWSER_BACKUP_KEY, value);
         return true;
       } catch(e) { console.warn('Small browser backup unavailable:',e); return false; }
     }
@@ -3294,7 +3230,7 @@ function promptCreateDeck() {
           browserSavedAt:savedAt,
           data:btoa(binary)
         });
-        localStorage.setItem('V39-iCloud:' + ANKI_BROWSER_COMPRESSED_BACKUP_KEY,envelope);
+        window.storage37.setItem(window.prefix37+':' + ANKI_BROWSER_COMPRESSED_BACKUP_KEY,envelope);
         return true;
       } catch(error) {
         ankiLastStorageError=error;
@@ -3394,6 +3330,7 @@ function promptCreateDeck() {
       ankiReconcileStarredDeck();
       ankiLastBrowserSaveAt = Math.max(Date.now(), ankiLastBrowserSaveAt + 1);
       window.F31?.changed();
+      if(window.shared37)return Promise.resolve(true);
       const snapshot = {
         journal33:appState.journal33, decks: appState.decks,
         pendingStarredLinks: appState.pendingStarredLinks || [],
@@ -3954,7 +3891,7 @@ function promptCreateDeck() {
         if(exportOptions?.state31)zip.file('ankisync-v31.json',JSON.stringify(exportOptions.state31),{compression:'DEFLATE'});
         if(exportOptions?.manual34){
           const {key,receipts,seen}=exportOptions.manual34;
-          zip.file('ankisync-manual34.json',JSON.stringify({key,receipts,seen,version:1,
+          zip.file('ankisync-manual34.json',JSON.stringify({key,receipts,seen,version:1,publisher:Manual34.publisher,
             revision:crypto.randomUUID(), updatedAt:portableProgress.exportedAt,
             serial:(exportOptions.manual34.previousSerial||0)+1,
             parent:exportOptions.manual34.parent||null}));
@@ -5489,7 +5426,7 @@ async function startStudy(deckId, practiceAll = false) {
     function checkPasteVisibility() {
       if (!appState.clipboardCard) {
         try {
-          const storedClip = localStorage.getItem('V39-iCloud:' + 'anki_shared_clipboard');
+          const storedClip = window.storage37.getItem(window.prefix37+':' + 'anki_shared_clipboard');
           if (storedClip) appState.clipboardCard = JSON.parse(storedClip);
         } catch(e) {}
       }
@@ -5553,7 +5490,7 @@ async function startStudy(deckId, practiceAll = false) {
           cards: cards.map(card => ankiCopyCardData(card, false))
         };
         appState.clipboardCard = null; 
-        try { localStorage.removeItem('V39-iCloud:' + 'anki_shared_clipboard'); } catch (_) {}
+        try { window.storage37.removeItem(window.prefix37+':' + 'anki_shared_clipboard'); } catch (_) {}
         checkPasteVisibility();
         showToast(`${cards.length} card${cards.length === 1 ? '' : 's'} copied. Open the destination deck and press Paste.`);
         return cards.length;
@@ -5653,7 +5590,7 @@ async function startStudy(deckId, practiceAll = false) {
       ankiCardBatchClipboard = null;
       const clipboardPayload = ankiCopyCardData(card, false);
       appState.clipboardCard = clipboardPayload;
-      try { localStorage.setItem('V39-iCloud:' + 'anki_shared_clipboard',JSON.stringify(clipboardPayload)); }
+      try { window.storage37.setItem(window.prefix37+':' + 'anki_shared_clipboard',JSON.stringify(clipboardPayload)); }
       catch(e) { console.warn('Single-card clipboard not persisted; in-page copy still works:',e); }
       checkPasteVisibility();
       showToast('Card copied to clipboard!');
@@ -5668,7 +5605,7 @@ async function startStudy(deckId, practiceAll = false) {
       if (!Array.isArray(copied) || !copied.length) {
         if(!appState.clipboardCard) {
           try {
-            const storedClip=localStorage.getItem('V39-iCloud:' + 'anki_shared_clipboard');
+            const storedClip=window.storage37.getItem(window.prefix37+':' + 'anki_shared_clipboard');
             if(storedClip) appState.clipboardCard=JSON.parse(storedClip);
           } catch (_) {}
         }
@@ -8158,7 +8095,7 @@ function saveCardEdits() {
 
       try {
         const isRawAnkiDatabase = /\.(anki|anki2|anki21)$/i.test(file.name);
-        if(!file.size)throw Error(file.name+' is empty. Wait for iCloud or choose a complete backup.');
+        if(!file.size)throw Error(file.name+' is empty. Wait for Dropbox or choose a complete backup.');
         const bytes31=isRawAnkiDatabase?null:await file.arrayBuffer();
         if(bytes31&&bytes31.byteLength!==file.size)throw Error(file.name+' could not be read completely. Download it and retry.');
         const zip = isRawAnkiDatabase ? {files:{}, file:() => null} : await AnkiSyncCompact.expand(await JSZip.loadAsync(bytes31));
@@ -8758,7 +8695,7 @@ function saveCardEdits() {
       body.classList.toggle('light-mode');
 
       const isLight = body.classList.contains('light-mode');
-      try {localStorage.setItem('V39-iCloud:' + 'anki_theme', isLight ? 'light' : 'dark');}catch(e){}
+      try {window.storage37.setItem(window.prefix37+':' + 'anki_theme', isLight ? 'light' : 'dark');}catch(e){}
 
       if (isLight) {
         themeIcon.className = "fa-solid fa-moon";
@@ -8771,7 +8708,7 @@ function saveCardEdits() {
 
     window.addEventListener('DOMContentLoaded', () => {
       let savedTheme='';
-      try {savedTheme=localStorage.getItem('V39-iCloud:' + 'anki_theme')||'';} catch(e) {}
+      try {savedTheme=window.storage37.getItem(window.prefix37+':' + 'anki_theme')||'';} catch(e) {}
       if (savedTheme === 'light') {
         document.body.classList.add('light-mode');
         const themeIcon = document.getElementById('themeIcon');
@@ -8932,8 +8869,8 @@ return {hash,sameCards:(a,b)=>hash(a)===hash(b)};});</script>
 
 const ankiUXOrderKey='AnkiSync.deck-tile-order.v1';
 const ankiUXViewKey='AnkiSync.ungraded-views.v1';
-function ankiUXRead(key,fallback){try{return JSON.parse(localStorage.getItem('V39-iCloud:' + key)||'null')??fallback;}catch(_){return fallback;}}
-function ankiUXWrite(key,value){try{localStorage.setItem('V39-iCloud:' + key,JSON.stringify(value));return true;}catch(_){return false;}}
+function ankiUXRead(key,fallback){try{return JSON.parse(window.storage37.getItem(window.prefix37+':' + key)||'null')??fallback;}catch(_){return fallback;}}
+function ankiUXWrite(key,value){try{window.storage37.setItem(window.prefix37+':' + key,JSON.stringify(value));return true;}catch(_){return false;}}
 function ankiUXDeckOrder(){
  const ids=Object.keys(appState.decks||{}),raw=ankiUXRead(ankiUXOrderKey,[]),known=Array.isArray(raw)?raw.filter(x=>typeof x==='string'&&ids.includes(x)):[];
  const base=ids.slice().sort((a,b)=>Number(ankiIsStarDeck(b))-Number(ankiIsStarDeck(a)));
@@ -9169,13 +9106,13 @@ function merge(cards,event){
 }
 async function read(dir,name){
   const f=await (await dir.getFileHandle(name)).getFile();
-  check(f.size>0&&f.size<=LIMIT,name+' is empty or too large. Check iCloud download status.');
+  check(f.size>0&&f.size<=LIMIT,name+' is empty or too large. Check Dropbox download status.');
   const text=await f.text();check(new Blob([text]).size===f.size,'Incomplete file '+name);return text;
 }
 async function list(dir){
   const names=[];for await(const n of dir.keys()){
     if(eventPattern.test(n))names.push(n);
-    else if(/^device-.*\.json$/i.test(n))throw Error('Unexpected iCloud copy '+n+'. Sync paused.');
+    else if(/^device-.*\.json$/i.test(n))throw Error('Unexpected Dropbox copy '+n+'. Sync paused.');
   }
   return names.sort();
 }
@@ -9189,7 +9126,7 @@ async function replay(dir,key,prior=null){
     base={cards:m.cards,seen:{},names:[],title:'',baseline:h(m.cards)};
   }
   const names=await list(dir),set=new Set(names);
-  check(base.names.every(n=>set.has(n)),'Some journal files are missing. Waiting for iCloud.');
+  check(base.names.every(n=>set.has(n)),'Some journal files are missing. Waiting for Dropbox.');
   const todo=names.filter(n=>!base.names.includes(n)),seen={...base.seen},cache=new Map();
   let cards=base.cards,title=base.title;
   while(todo.length){
@@ -9204,7 +9141,7 @@ async function replay(dir,key,prior=null){
       if(typeof e.fileRename?.name==='string')title=e.fileRename.name;
       todo.splice(todo.indexOf(n),1);ready=true;break;
     }
-    check(ready,'Missing earlier iPad changes. Waiting for the complete iCloud journal.');
+    check(ready,'Missing earlier iPad changes. Waiting for the complete Dropbox journal.');
   }
   check(JSON.stringify(await list(dir))===JSON.stringify(names),'Journal changed during reading. Retry.');
   return {cards,seen,names,title,baseline:base.baseline};
@@ -9239,24 +9176,22 @@ return {validate,list,check,h,keyOK,dev,vector,covers,validCards,merge,diff,fing
 <script>
 'use strict';
 // Checkpoint resides inside the original APKG. Immutable changes are the only
-// records applied to the deck. Coordination notices never enter the card history.
+// files V34 creates in AnkiSync-Changes/<key>. Reading never compacts a deck.
 globalThis.Manual34=(()=>{
+// Retain the existing multi-device archive identifier for compatibility.
+const publisher='web-v38';
 const J=Journal33,{check,covers}=J;
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const digest=async blob=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('');
 async function sha(text){return digest(new Blob([text]))}
 const sameCards=(a,b)=>a.length===b.length&&a.every((c,i)=>same(c,b[i]));
-const signature=f=>[f.size,f.lastModified].join('/');
+const signature=f=>[f.size,f.lastModified,f.dropboxRevision].join('/');
 const eventAt=(seen,n)=>(seen[n.slice(0,39)]||0)>=Number(n.slice(40,50));
 async function readBase(link,parse,force=false){
   force=force||!link.recheck||Date.now()>=link.recheck;
-  const file=await link.file.getFile(force,link.base?.hash);
-  if(force&&link.file.confirmed?.(file,link.base?.hash)&&link.base){
-    link.stamp=signature(file);link.recheck=Date.now()+90000;return link.base;
-  }
+  const file=await link.file.getFile(force);
   if(!force&&link.base&&signature(file)===link.stamp&&file.lastModified)return link.base;
   const hash=await digest(file);
-  link.file.rememberHash?.(file,hash);
   if(hash!==link.base?.hash){
     const a=await parse(file,link.name);
     check(!a.web,'V32 archive has separate history. Export its latest deck before connecting.');
@@ -9264,13 +9199,13 @@ async function readBase(link,parse,force=false){
     check(J.keyOK(a.key)&&J.vector(a.seen)&&(!link.key||a.key===link.key),'Different or invalid original. Reconnect the correct file.');
     for(const known of [link.base,link.floor]){
       if(!known||known.hash===hash)continue;
-      check(covers(a.seen,known.seen)&&a.serial>=known.serial,'Older or divergent archive. Update blocked. Keep both copies and wait for iCloud.');
+      check(covers(a.seen,known.seen)&&a.serial>=known.serial,'Older or divergent archive. Update blocked. Keep both copies and wait for Dropbox.');
       if(known.revision)check(a.revision!==known.revision&&a.serial>known.serial,'Conflicting archive revision. Update blocked. Keep both copies.');
       if(known.cards&&covers(known.seen,a.seen))check(!J.diff(J.fingerprints(known.cards),a.cards).length,'Different cards at the same checkpoint. Update blocked.');
     }
     a.hash=hash;link.key=a.key;link.base=a;link.last=null;
   }
-  link.stamp=signature(file);link.recheck=Date.now()+90000;return link.base;
+  link.baseRev=file.dropboxRevision;link.stamp=signature(file);link.recheck=Date.now()+90000;return link.base;
 }
 async function load(link,parse,force=false){
   // Only reuse immutable events for a normal append on the same archive.
@@ -9278,14 +9213,16 @@ async function load(link,parse,force=false){
   if(audit){link.eventCache=null;link.last=null}
   const a=await readBase(link,parse,force),dir=link.dir;
   const names=await J.list(dir);
-  if(!force&&link.last&&same(names,link.last.names))return link.last;
+  const versions=dir.versions;
+  const unchanged=n=>!versions||(versions.get(n)&&versions.get(n)===link.versions?.get(n));
+  if(!force&&link.last&&same(names,link.last.names)&&names.every(unchanged))return link.last;
   const receipts={...a.receipts}, old=[],todo=[],clean=[],seen={...a.seen};
   let cards=a.cards,title=a.title;
   const records=new Map(),recent=new Map(),present=new Set(names);
   const prior=!audit&&link.last?.baseHash===a.hash&&link.last.names.every(n=>present.has(n))?link.eventCache:null;
   let budget=2*1024*1024;
   for(const n of names){
-    let record=prior?.get(n);
+    let record=unchanged(n)?prior?.get(n):null;
     if(!record){
       const text=await J.read(dir,n),event=JSON.parse(text);
       J.validate(event,a.key,n);
@@ -9328,130 +9265,380 @@ async function load(link,parse,force=false){
   }
   while(todo.length){
     const i=todo.findIndex(n=>{const e=records.get(n);return (seen[e.device]||0)+1===e.seq&&covers(seen,e.afterSeen)});
-    check(i>=0,'Earlier changes or a newer original are missing. Wait for iCloud. Files kept.');
+    check(i>=0,'Earlier changes or a newer original are missing. Wait for Dropbox. Files kept.');
     const e=records.get(todo.splice(i,1)[0]);
     cards=J.merge(cards,e);seen[e.device]=e.seq;
     if(e.fileRename?.name)title=e.fileRename.name;
   }
   check(same(names,await J.list(dir)),'Folder changed while reading. Retry.');
-  const arrivals=new Map();
-  for(const n of names){
-    const e=records.get(n);
-    if(!eventAt(a.seen,n)&&(!arrivals.has(e.device)||arrivals.get(e.device).seq<e.seq))
-      arrivals.set(e.device,{seq:e.seq,created:Date.parse(e.createdAt)});
-  }
-  link.arrivals=arrivals;
+  check(!versions||names.every(n=>versions.get(n)===dir.versions.get(n)),'Updates changed during sync. Retry.');
+  link.versions=versions;
   link.eventCache=recent;
   return link.last={cards,seen,title,names,clean,receipts,baseline:a.key,baseHash:a.hash,previousSerial:a.serial,
     count:names.filter(n=>!eventAt(a.seen,n)).length,held:names.length-clean.length};
 }
-async function write(file,blob,expected,verify){
-  if(file.replace)return file.replace(blob,expected,verify);
-  const out=await file.createWritable({mode:'exclusive'});
-  try{
-    check(await digest(await file.getFile())===expected,'Original changed. Retry after iCloud finishes.');
-    await out.write(blob);
-    await verify?.();
-    check(await digest(await file.getFile())===expected,'Another device changed the original. Retry.');
-    await out.close();
-  }catch(e){await out.abort().catch(()=>{});throw e}
-}
 async function update(link,parse,build,guard){
+  check(publisher&&typeof link.file.replace==='function'&&typeof link.dir.removeVerified==='function','Open a linked Dropbox deck.');
   const r=await load(link,parse,true),a=link.base;
+  check(!a.publisher||a.publisher===publisher||/^[0-9a-f-]{36}$/i.test(a.publisher),'Unrecognized publisher. Check the archive version.');
   guard(r);
   check(r.cards.length,'An empty deck cannot replace the original.');
-  let hash=a.hash;
+  let hash=a.hash,committed;
   if(r.count||r.clean.some(n=>!a.receipts?.[n])){
     const blob=await build(r);
     const test=await parse(blob,link.name);
-    check(test.key===a.key&&sameCards(test.cards,r.cards)&&same(test.seen,r.seen)&&same(test.receipts,r.receipts),'Built deck differs from the merged cards. Original retained.');
+    check(test.publisher===publisher&&test.key===a.key&&sameCards(test.cards,r.cards)&&same(test.seen,r.seen)&&same(test.receipts,r.receipts),'Built deck differs from the merged cards. Original retained.');
     hash=await digest(blob);
     check(same(r.names,await J.list(link.dir)),'New updates arrived. Retry Update .apkg.');
     guard(r);
     if(link.backup)await link.backup(a.hash);
     guard(r);
-    await link.verifyNotice?.();
-    check(same(r.names,await J.list(link.dir)),'New changes arrived. Retry after iCloud finishes.');
+    await link.dir.verifyOwner?.();
     guard(r);
-    await write(link.file,blob,a.hash,link.verifyNotice);
+    committed=await link.file.replace(blob,a.hash);
   }
   link.last=null;
   const verified=await readBase(link,parse,true);
-  check(verified.hash===hash&&sameCards(verified.cards,r.cards)&&covers(verified.seen,r.seen),'Original did not pass readback. Updates retained.');
+  check((!committed||link.baseRev===committed)&&verified.hash===hash&&sameCards(verified.cards,r.cards)&&covers(verified.seen,r.seen),'Original did not pass readback. Updates retained.');
   for(const n of r.clean){
     guard(r);
     check(verified.receipts?.[n]===r.receipts[n]&&await sha(await J.read(link.dir,n))===r.receipts[n],'Update changed. Cleanup paused.');
     const f=await link.file.getFile();
     check(signature(f)===link.stamp,'Original changed during cleanup. Remaining updates retained.');
-    await link.verifyNotice?.();
-    guard(r);
-    if(link.dir.removeVerified)await link.dir.removeVerified(n,r.receipts[n],hash);
-    else {
-      check(await digest(await link.file.getFile())===hash,'Archive changed during cleanup. Remaining updates kept.');
-      check(await sha(await J.read(link.dir,n))===r.receipts[n],'Update changed. Remaining files kept.');
-      await link.verifyNotice?.();
-      await link.dir.removeEntry(n);
-    }
+    await link.dir.removeVerified(n,r.receipts[n],hash);
+
   }
   const left=await J.list(link.dir);
   return {written:hash!==a.hash,removed:r.clean.length,left:left.length,held:r.held};
 }
-return {load,readBase,update,digest,sha};
+return {load,readBase,update,digest,sha,publisher};
 })();
 
-globalThis.CloudNotice39=(()=>{
- const pattern=/^updating-(\d{13})-(ios|mac|pc|web)-([a-f0-9]{32})\.json$/;
- const ttl=600000;
- async function visible(dir,events){
-   const active=[];
-   for await(const item of dir.keys()){
-     if(events&&/^device-.*[.]json$/i.test(item))events.push(item);
-     const name=item.replace(/^\.(updating-.*)\.icloud$/,'$1');
-     if(!name.startsWith('updating-'))continue;
-     const m=pattern.exec(name);
-     if(!m)throw Error('Unexpected update marker. Check the iCloud folder for duplicates.');
-     if(Number(m[1])+ttl>Date.now())active.push(name);
-   }
-   return active;
- }
- async function exclusive(link,show,work){
-   const dir=link.dir;
-   if((await visible(dir)).length)throw Error('Update in progress on another device. Wait for it to finish.');
-   const start=Date.now();
-   const platform=window.AnkiNative?'ios':/mac/i.test(globalThis.navigator?.platform)?'mac':/win/i.test(globalThis.navigator?.platform)?'pc':'web';
-   const name='updating-'+start+'-'+platform+'-'+crypto.randomUUID().replaceAll('-','')+'.json';
-   const bytes=JSON.stringify({format:'AnkiSyncUpdate39',name,key:link.key});
-   async function verify(){
-     if(document.hidden||Date.now()<start-3000||Date.now()>=start+ttl)throw Error('Update interrupted or timed out. Return to Decks and verify before retrying.');
-     const others=await visible(dir);
-     if(others.length!==1||others[0]!==name)throw Error('Another update appeared or the notice disappeared. Check the archive before retrying.');
-   }
-   let made=false;
+globalThis.Dropbox36=(()=>{
+ const {check}=Journal33, enc=new TextEncoder(), transport=fetch.bind(globalThis);
+ const api='https://api.dropboxapi.com/', content='https://content.dropboxapi.com/2/files/';
+ const url64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+ const ascii=obj=>JSON.stringify(obj).replace(/[^\x20-\x7e]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+ let session,waitUntil=0;
+ async function request(url,headers,body){
+   const c=new AbortController(),timer=setTimeout(()=>c.abort(),180000);
    try{
-     show(true);
-     if(dir.publish){await dir.publish(name,bytes);made=true}
-     else{
-       const f=await dir.getFileHandle(name,{create:true});made=true;
-       const w=await f.createWritable({mode:'exclusive'});
-       try{await w.write(bytes);await w.close()}catch(e){await w.abort?.().catch(()=>{});throw e}
+     const response=await transport(url,{method:'POST',headers,body,signal:c.signal,redirect:'error',credentials:'omit',referrerPolicy:'no-referrer'});
+     if(!response.ok){
+       const reason=await response.json().catch(()=>({})),summary=reason.error_summary||'';
+       if(response.status===429)waitUntil=Date.now()+1000*(Number(response.headers.get('Retry-After'))||60);
+       const err=Error(response.status===401?'Dropbox session expired. Sign out and reconnect.':response.status===429?'Dropbox is busy. Changes kept for retry.':response.status===409?'Dropbox changed or a file is missing. Check the archive and retry.':'Dropbox request failed ('+response.status+'). Check the app key, code and permissions.');
+       err.missing=response.status===409&&summary.startsWith('path/not_found/');
+       err.conflict=response.status===409&&summary.startsWith('path/conflict/');
+       throw err;
      }
-     await verify();
-     await new Promise(resolve=>setTimeout(resolve,7000));
-     await verify();
-     link.verifyNotice=verify;
-     return await work();
-   }finally{
-     delete link.verifyNotice;
-     try{
-       if(made){
-         if(dir.releaseNotice)await dir.releaseNotice(name);
-         else await dir.removeEntry(name);
+     if(url===content+'download')return {data:await response.blob(),meta:JSON.parse(response.headers.get('Dropbox-API-Result'))};
+     return await response.json();
+   }finally{clearTimeout(timer)}
+ }
+ async function token(params){
+   return request(api+'oauth2/token',{'Content-Type':'application/x-www-form-urlencoded'},new URLSearchParams(params).toString());
+ }
+ function authorize(url){
+   return new Promise((resolve,reject)=>{
+     const box=document.createElement('dialog');
+     box.style.cssText='background:#182338;color:white;padding:24px;border-radius:18px;width:min(440px,92vw);margin:auto;line-height:1.55';
+     box.innerHTML='<h2 style="font-size:20px;font-weight:bold">Connect Dropbox</h2><p>Open Dropbox, approve access, then copy the one-time code and return here.</p><button type="button" style="background:#5146db;padding:10px 16px;border-radius:12px;margin:16px 0">Open Dropbox</button><form><input required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Paste authorization code" style="display:block;background:#10182c;width:100%;padding:12px;border-radius:10px"><button style="margin-top:16px;padding:10px 14px;background:#087f68;border-radius:10px">Connect</button> <button type="button" style="padding:10px">Cancel</button></form><p role="status"></p>';
+     const [go,ok,cancel]=box.querySelectorAll('button');
+     go.onclick=async()=>{try{if(window.AnkiNative)await AnkiNative.openDropbox(url);else window.open(url,'_blank','noopener,noreferrer')}catch(e){box.querySelector('[role=status]').textContent=e.message}};
+     cancel.onclick=()=>box.close();
+     box.querySelector('form').onsubmit=e=>{e.preventDefault();resolve(box.querySelector('input').value.trim());box.close()};
+     box.onclose=()=>{box.remove();reject(new DOMException('Cancelled','AbortError'))};
+     document.body.append(box);box.showModal();
+   });
+ }
+ const native=window.AnkiNative, $=id=>document.getElementById(id);
+ const redirect=native||location.protocol==='file:'?'https://scorpion645.github.io/AnkiSync-V26-web/dropbox37/return.html':new URL('return.html',location.href).href;
+ const parse=s=>JSON.parse(s||'null');
+ async function vault(value){
+   if(native)return parse(await native.secure37(value===undefined?'read':value===null?'delete':'write',value?JSON.stringify(value):''));
+   const db=await new Promise((ok,no)=>{
+     const req=indexedDB.open('AnkiSync37-Login',1);
+     req.onupgradeneeded=()=>req.result.createObjectStore('login');
+     req.onsuccess=()=>ok(req.result);req.onerror=()=>no(req.error);
+   });
+   try{
+     let obj;
+     if(value){
+       const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+       const iv=crypto.getRandomValues(new Uint8Array(12));
+       const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(value)));obj={iv,data,key};
+     }
+     const saved=await new Promise((ok,no)=>{
+       const t=db.transaction('login',value===undefined?'readonly':'readwrite'),os=t.objectStore('login');
+       const req=value===undefined?os.get('dropbox'):value===null?os.delete('dropbox'):os.put(obj,'dropbox');
+       t.oncomplete=()=>ok(req.result);t.onabort=()=>no(t.error);
+     });
+     if(value===undefined&&saved)return parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:saved.iv},saved.key,saved.data)));
+   }finally{db.close()}
+ }
+ async function activate(p,r){
+   check(p&&p.state===r?.state&&Date.now()-p.at<600000,'Sign-in expired. Try again.');
+   check(r.code&&!r.error,'Dropbox sign-in cancelled.');
+   const data=await token({client_id:p.key,grant_type:'authorization_code',code:r.code,code_verifier:p.verifier,...(p.redirect?{redirect_uri:p.redirect}:{})});
+   check(data.access_token&&data.account_id,'No Dropbox account returned.');
+   const info={key:p.key,id:p.key+'/'+data.account_id,refresh:data.refresh_token};
+   if(p.personal){
+     check(info.refresh,'Dropbox did not authorize remembered sign-in. Try again.');
+     await vault(info);
+   }
+   session={...info,access:data.access_token,until:Date.now()+1000*(data.expires_in-90)};
+   return p.personal;
+ }
+ async function begin(manual){
+   const key=$('key37').value.trim();
+   check(/^[a-zA-Z0-9_-]{5,80}$/.test(key),'Check the public app key.');
+   const verifier=url64(crypto.getRandomValues(new Uint8Array(48)));
+   const challenge=url64(await crypto.subtle.digest('SHA-256',enc.encode(verifier)));
+   const state=(native?'ios.':'web.')+url64(crypto.getRandomValues(new Uint8Array(32)));
+   const personal=$('personal37').checked;
+   const p={key,personal,state,verifier,at:Date.now(),redirect:manual?null:redirect};
+   const url='https://www.dropbox.com/oauth2/authorize?'+new URLSearchParams({client_id:key,response_type:'code',state,code_challenge:challenge,code_challenge_method:'S256',token_access_type:'offline',scope:'files.metadata.read files.content.read files.content.write',...(manual?{}:{redirect_uri:redirect})});
+   if(manual)return activate(p,{code:await authorize(url),state});
+   if(native){
+     const r=new URL(await native.signIn37(url));
+     check(r.protocol==='ankisync37:'&&r.hostname==='oauth'&&r.pathname==='/finish','Unexpected callback.');
+     return activate(p,Object.fromEntries(r.searchParams));
+   }
+   sessionStorage.setItem('as37.pending',JSON.stringify(p));location.assign(url);
+   return new Promise(()=>{});
+ }
+ async function refresh(s){
+   check(s.refresh,'Session ended. Sign out and reconnect.');
+   if(!s.refreshing)s.refreshing=token({client_id:s.key,grant_type:'refresh_token',refresh_token:s.refresh}).then(d=>{
+     check(d.access_token,'Dropbox renewal failed.');s.access=d.access_token;s.until=Date.now()+1000*(d.expires_in-90);
+   }).finally(()=>delete s.refreshing);
+   await s.refreshing;
+ }
+ async function start(){
+   return new Promise(resolve=>{
+     const note=$('notice37'),remember=$('personal37'),gate=$('gate37');
+     const under=Array.from(document.body?.children||[]).filter(n=>n!==gate&&['MAIN','HEADER','SECTION','FOOTER'].includes(n.tagName));under.forEach(n=>n.inert=true);
+     const fileMode=!native&&location.protocol==='file:';
+     const buttons=['go37','manual37','local37','forget37'].map($);
+     const lock=on=>buttons.forEach(b=>b.disabled=on);
+     const finish=async personal=>{
+       window.shared37=!personal;
+       if(personal)window.prefix37='AS40-'+(await Manual34.sha(session.id)).slice(0,24);
+       under.forEach(n=>n.inert=false);gate.hidden=true;resolve();
+     };
+     const run=async work=>{
+       lock(true);note.textContent='Checking Dropbox…';
+       try{await work()}catch(e){note.textContent=(e.message||String(e))+' Check Connection settings for other sign-in options.'}
+       finally{lock(false)}
+     };
+     remember.onchange=()=>{$('privacy37').textContent=remember.checked?'Personal device · Keeps your login and local deck cache.':'Shared computer · Decks stay in memory for this tab. Sign out when finished.'};
+     $('go37').onclick=()=>run(async()=>finish(await begin(fileMode)));
+     $('manual37').onclick=()=>run(async()=>finish(await begin(true)));
+     $('local37').onclick=()=>finish(false);
+     $('forget37').onclick=()=>run(async()=>{await vault(null);note.textContent='Saved sign-in cleared.'});
+     if(native){remember.checked=true;remember.onchange()}
+     if(fileMode)$('go37').textContent='Connect using a one-time code';
+     run(async()=>{
+       if(!native){
+         const result=parse(sessionStorage.getItem('as37.result')),pending=parse(sessionStorage.getItem('as37.pending'));
+         sessionStorage.removeItem('as37.result');sessionStorage.removeItem('as37.pending');
+         if(result)return finish(await activate(pending,result));
        }
-     }catch(e){if(e.name!=='NotFoundError')throw Error('Could not clear the update notice. It expires after 10 minutes. Check the saved archive.')}
-     finally{show(false)}
+       const saved=await vault().catch(()=>null);
+       if(saved?.refresh){await refresh(saved);session=saved;return finish(true)}
+       note.textContent=fileMode?'Use GitHub Pages for automatic sign-in.':'';
+     });
+   });
+ }
+ async function login(){check(session,'Return to the sign-in page to connect Dropbox.')}
+ async function logout(){
+   const s=session;
+   if(s&&!window.shared37)await vault(null);
+   session=null;stopWatch();
+   if(s?.access)await Promise.race([request(api+'2/auth/token/revoke',{Authorization:'Bearer '+s.access},undefined).catch(()=>{}),new Promise(done=>setTimeout(done,2200))]);
+ }
+ async function call(route,arg,body){
+   const s=session;check(s,'Connect Dropbox first.');
+   check(Date.now()>=waitUntil,'Dropbox rate limit. Waiting to retry.');
+   if(Date.now()>s.until)await refresh(s);
+   check(session===s,'Session ended.');
+   const h={Authorization:'Bearer '+s.access};
+   if(route==='download'||body!==undefined){
+     h['Dropbox-API-Arg']=ascii(arg);
+     if(body!==undefined)h['Content-Type']='application/octet-stream';
+     return request(content+route,h,body);
+   }
+   h['Content-Type']='application/json';
+   return request(api+'2/files/'+route,h,JSON.stringify(arg));
+ }
+ async function entries(path){
+   let page=await call('list_folder',{path}),out=[...page.entries];
+   while(page.has_more){page=await call('list_folder/continue',{cursor:page.cursor});out.push(...page.entries)}
+   return out;
+ }
+ async function decks(){
+   await login();
+   return (await entries('')).filter(e=>e['.tag']==='file'&&/\.apkg$/i.test(e.name)).map(e=>({kind:'file',name:e.name,label:e.name,path:e.path_display,id:e.id,account:session.id}));
+ }
+ async function upload(commit,data){
+   const size=8*1024*1024;
+   if(data.size<=128*1024*1024)return call('upload',commit,data);
+   const {session_id}=await call('upload_session/start',{close:false},data.slice(0,size));
+   let offset=size;
+   while(offset+size<data.size){
+     await call('upload_session/append_v2',{cursor:{session_id,offset},close:false},data.slice(offset,offset+size));offset+=size;
+   }
+   return call('upload_session/finish',{cursor:{session_id,offset},commit},data.slice(offset));
+ }
+ function open(item){
+   const {path,id,name,account}=item;
+   check(session&&session.id===account&&path==='/'+name&&/^\/[^/]+\.apkg$/i.test(path),'Check the Dropbox account and deck path.');
+   const owner=session;let folderReady=false;
+   const active=()=>check(session===owner,'Reconnect Dropbox.');
+   let saved,revision;
+   const metadata=async()=>{active();const m=await call('get_metadata',{path});check(m.id===id&&m.rev,'Dropbox file was replaced. Reconnect after comparing copies.');return m};
+   const file={async getFile(force=false){
+     const m=await metadata();
+     if(saved&&revision===m.rev)return saved;
+     const {data,meta}=await call('download',{path});
+     check(meta.id===id&&meta.rev===m.rev&&data.size===m.size,'Dropbox changed during download. Retry.');
+     saved=new File([data],name,{lastModified:Date.parse(meta.server_modified)});revision=m.rev;
+     Object.defineProperty(saved,'dropboxRevision',{value:revision});return saved;
+   }};
+   file.replace=async(blob,expected)=>{
+     active();check(saved&&await Manual34.digest(saved)===expected,'Source changed. Retry.');
+     const rev=revision;
+     check((await metadata()).rev===rev,'Dropbox revision changed. Retry.');
+     const result=await upload({path,mode:{'.tag':'update',update:rev},autorename:false,strict_conflict:true,mute:true},blob);
+     saved=null;check(result.id===id&&result.rev,'Dropbox replacement unconfirmed. Updates retained.');return result.rev;
+   };
+   function link(key){
+     check(Journal33.keyOK(key),'Invalid deck ID.');
+     const folder='/AnkiSync-Changes/'+key;
+     const event=n=>/^device-[0-9a-f]{32}-[0-9]{10}\.json$/.test(n);
+     const download=async n=>{
+       active();check(event(n)||n==='manifest.json','Invalid update name.');
+       return call('download',{path:folder+'/'+n});
+     };
+     const lockName='consolidating-v40.json',lockPath=folder+'/'+lockName,ttl=20*60*1000;
+     let held=null;
+     async function ensureFolder(){
+       if(!folderReady)for(const path of ['/AnkiSync-Changes',folder]){
+         try{await call('create_folder_v2',{path,autorename:false})}catch(e){if(!e.conflict)throw e}
+       }
+       folderReady=true;
+     }
+     const wait='Update in progress on another device. Please wait.';
+     const expired=m=>Number.isFinite(Date.parse(m.server_modified))&&Date.now()-Date.parse(m.server_modified)>ttl;
+     const dir={
+       async exclusive(work){
+         active();await ensureFolder();
+         const marker=new Blob([JSON.stringify({kind:'AnkiSync40',key,nonce:crypto.randomUUID()})]);
+         const claim=mode=>upload({path:lockPath,mode,autorename:false,strict_conflict:true,mute:true},marker);
+         let m;
+         try{m=await claim('add')}
+         catch(e){
+           if(!e.conflict)throw e;
+           const old=await call('get_metadata',{path:lockPath});
+           if(!old.rev||!expired(old)){dir.notice?.('peer');throw Error(wait)}
+           check(old.size<1024,'Unexpected update marker. Check Dropbox.');
+           const stale=await call('download',{path:lockPath});
+           const parsed=JSON.parse(await stale.data.text());
+           check(stale.meta.rev===old.rev&&parsed?.kind==='AnkiSync40'&&parsed.key===key&&parsed.nonce,'Unrecognized marker. Keep all files.');
+           check(confirm('The previous update started over 20 minutes ago. Check every other device first. Has that update stopped?'),'Update cancelled.');
+           m=await claim({'.tag':'update',update:old.rev});
+         }
+         check(m.rev,'Dropbox did not confirm the update notice. Refresh.');
+         held=m.rev;
+         try{dir.notice?.('self');return await work()}
+         finally{
+           const rev=held;held=null;
+           try{await call('delete_v2',{path:lockPath,parent_rev:rev})}
+           catch{throw Error('Could not clear the update notice. Refresh and verify the archive before retrying.')}
+           finally{dir.notice?.('')}
+         }
+       },
+       async verifyOwner(){
+         active();
+         check(held&&(await call('get_metadata',{path:lockPath})).rev===held,'Update ownership changed. Verify the original before retrying.');
+       },
+       async *keys(){
+         active();let list;
+         try{list=await entries(folder);folderReady=true}catch(e){if(e.missing&&!held){folderReady=false;dir.versions=new Map();dir.notice?.('');return}throw e}
+         const marker=list.find(x=>x.name.toLowerCase()===lockName);
+         if(held)check(marker?.rev===held,'Update notice changed. Refresh before retrying.');
+         dir.notice?.(held?'self':marker?(expired(marker)?'old':'peer'):'');
+         dir.versions=new Map(list.map(x=>[x.name,x.rev]));
+         for(const e of list)if(e!==marker)yield e.name;
+       },
+       async getFileHandle(n){return {getFile:async()=>(await download(n)).data}},
+       async publish(n,text){
+         active();check(event(n),'Invalid update.');
+         await ensureFolder();
+         try{await upload({path:folder+'/'+n,mode:'add',autorename:false,strict_conflict:true,mute:true},new Blob([text]))}
+         catch(e){if(!e.conflict||await (await download(n)).data.text()!==text)throw e}
+       }
+     };
+     const checkedFiles=new WeakMap();
+     dir.removeVerified=async(n,expected,hash)=>{
+       if(saved&&!checkedFiles.has(saved)){
+         const snapshot=saved;
+         checkedFiles.set(snapshot,await Manual34.digest(snapshot));
+       }
+       check(event(n)&&saved&&checkedFiles.get(saved)===hash,'Original unverified. Keeping changes.');
+       const {meta,data}=await download(n);
+       check(meta.rev&&await Manual34.digest(data)===expected&&(await metadata()).rev===revision,'Dropbox changed. Cleanup stopped.');
+       await dir.verifyOwner();
+       await call('delete_v2',{path:folder+'/'+n,parent_rev:meta.rev});
+     };
+     return {path,name,key,dir,file,account,id};
+   }
+   return {file,link};
+ }
+ let watchID=0,abortWatch;
+ function stopWatch(){watchID++;abortWatch?.abort()}
+ async function watch(wake,report){
+   stopWatch();const num=watchID,owner=session;
+   let cursor,errors=0;
+   const active=()=>session===owner&&owner&&num===watchID;
+   const pause=ms=>new Promise(ok=>setTimeout(ok,ms));
+   while(active()){
+     if(document.hidden){await pause(1500);continue}
+     try{
+       if(!cursor){
+         const res=await call('list_folder/get_latest_cursor',{path:'',recursive:true,include_deleted:true});
+         check(res.cursor,'No Dropbox cursor');cursor=res.cursor;
+         if(!active())break;
+         wake();
+       }
+       if(!active())break;
+       report('Watching Dropbox');
+       const control=abortWatch=new AbortController();
+       const timer=setTimeout(()=>control.abort(),95000);let wait;
+       try{
+         const response=await transport('https://notify.dropboxapi.com/2/files/list_folder/longpoll',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:control.signal,body:JSON.stringify({cursor,timeout:45})});
+         if(response.status===429)waitUntil=Date.now()+1000*(Number(response.headers.get('Retry-After'))||60);
+         check(response.ok,'Dropbox notifications unavailable');wait=await response.json();
+       }finally{clearTimeout(timer)}
+       if(!active())break;
+       if(wait.changes){
+         let page;
+         do{
+           page=await call('list_folder/continue',{cursor});cursor=page.cursor;
+         }while(active()&&page.has_more);
+         if(active())wake();
+       }
+       errors=0;
+       await pause(Math.max(400,1000*(Number(wait.backoff)||0)));
+     }catch(e){
+       if(!active())break;
+       cursor=null;report('Timed checks · retrying live updates');
+       await pause(Math.max(waitUntil-Date.now(),Math.min(60000,3000*2**Math.min(5,errors++))));
+     }
    }
  }
- return {visible,exclusive};
+ return {decks,open,connected:()=>!!session,logout,start,watch,stopWatch};
 })();
 
 window.F31=(()=>{
@@ -9461,57 +9648,10 @@ window.F31=(()=>{
   const state=()=>appState.journal33??={};
   const deck=id=>appState.decks[id];
   const studying=()=>!$('view-study').classList.contains('hidden')||!$('view-create').classList.contains('hidden');
-  const ours=new Set(),notices=new Map();
-  function showNotice(){
-    const bar=$('cloudNotice39');
-    const rows=[];
-    for(const [id,link] of links){
-      const label=deck(id)?.name||link.name;
-      const msg=ours.has(id)?'Update in progress on this device. Keep this window open.':notices.get(id);
-      if(msg)rows.push(label+' — '+msg);
-      const b=$('update39-'+id);
-      if(b){b.disabled=!!msg;b.textContent=ours.has(id)?'Updating…':msg?'Please wait':'Update .apkg'}
-    }
-    bar.hidden=!rows.length;bar.textContent=rows.join('  •  ');
-  }
-  let scanning=false,queued=false;
-  async function scanNotices(){
-    if(scanning||document.hidden)return;
-    scanning=true;let wake=false;const touched=new Set();
-    try{
-      for(const [id,link] of links){
-        if(ours.has(id))continue;
-        const old=notices.get(id);
-        try{
-          const events=[];
-          const files=await CloudNotice39.visible(link.dir,events);
-          if(links.get(id)!==link||ours.has(id))continue;
-          if(files.length)notices.set(id,'Update in progress on another device. Wait before updating this deck.');
-          else {
-            notices.delete(id);
-            if(!link.last&&events.length){wake=true;touched.add(id)}
-            if(link.last&&JSON.stringify(events.sort())!==JSON.stringify(link.last.names)){
-              const names=new Set(events);
-              if(link.last.names.some(n=>!names.has(n)))link.recheck=0;
-              touched.add(id);
-              wake=true;
-            }
-          }
-        }catch{notices.set(id,'Unable to check update status. Reconnect your iCloud folder.')}
-        if(old&&!notices.has(id)){link.last=null;link.recheck=0;dirty.add(id);touched.add(id);wake=true}
-      }
-      showNotice();
-    }finally{scanning=false}
-    if(wake&&!document.hidden)await all(touched);
-  }
-
   function status(text,error=false){
     $('status31').textContent=text;$('status31').dataset.error=String(error);
-    const ids=Object.keys(state()).filter(deck),select=$('deck32');
-    if(!ids.includes(active))active=ids[0]||'';
-    select.replaceChildren(...ids.map(id=>new Option(deck(id).name,id)));select.hidden=ids.length<2;select.value=active;
-    $('leave31').hidden=!links.has(active);
-    $('folder31').hidden=!(native||window.showDirectoryPicker);
+    if(!links.has(active))active=links.keys().next().value||'';
+    $('folder31').hidden=!Dropbox36.connected();$('folder31').textContent=Dropbox36.connected()?'Open Dropbox deck':'Connect Dropbox';$('logout36').hidden=false;$('logout36').textContent=Dropbox36.connected()?'Sign out':'Back to sign-in';
   }
   function tell(id,msg,err=false){
     messages.set(id,msg);if(active===id||err)status((deck(id)?.name||'Deck')+' · '+msg,err);
@@ -9522,14 +9662,14 @@ window.F31=(()=>{
     busy=true;
     try{await fn();return true}
     catch(e){if(e.name!=='AbortError')status(e.message||String(e),true);else status('Cancelled');return false}
-    finally{busy=false;if(queued){queued=false;setTimeout(all,0)}}
+    finally{busy=false}
   }
   function remembered(id,value){
     return new Promise(resolve=>{
       if(!idbDB)return resolve(null);
       try{
         const tx=idbDB.transaction('state',value===undefined?'readonly':'readwrite'),store=tx.objectStore('state');
-        const request=value===undefined?store.get('folder34:'+id):value?store.put(value,'folder34:'+id):store.delete('folder34:'+id);
+        const request=value===undefined?store.get('dropbox36:'+id):value?store.put(value,'dropbox36:'+id):store.delete('dropbox36:'+id);
         tx.oncomplete=()=>resolve(request.result);
         tx.onabort=tx.onerror=()=>resolve(null);
       }catch{resolve(null)}
@@ -9560,7 +9700,7 @@ window.F31=(()=>{
   function changed(){
     if(!ready||saving)return;
     generation++;
-    for(const id of Object.keys(state()))if(deck(id))dirty.add(id);
+    for(const id of links.keys())if(deck(id))dirty.add(id);
     clearTimeout(timer);timer=setTimeout(all,250);
   }
   function first(id){
@@ -9569,7 +9709,7 @@ window.F31=(()=>{
     switchTab('decks');renderCategories();renderDecks();refreshAnkiImportDeckOptions();
   }
   async function archive(file,name){
-    check(file?.size,'Empty archive. Wait for iCloud to download it.');
+    check(file?.size,'Empty archive. Wait for Dropbox to download it.');
     const zip=await JSZip.loadAsync(await file.arrayBuffer(),{checkCRC32:true});
     await AnkiSyncCompact.expand(zip);
     return snapshot(zip,name);
@@ -9587,7 +9727,7 @@ window.F31=(()=>{
     const meta=await json('ankisync-manual34.json');
     if(meta)check(meta.key===key&&meta.version===1&&JSON.stringify(meta.seen)===JSON.stringify(seen)&&meta.receipts,'Invalid update checkpoint.');
     if(meta?.revision)check(typeof meta.revision==='string'&&Number.isSafeInteger(meta.serial)&&meta.serial>0&&Number.isFinite(Date.parse(meta.updatedAt)),'Archive revision data is damaged. Original retained.');
-    return {name,marker,key,seen,serial:meta?.serial||0,revision:meta?.revision||null,updatedAt:meta?.updatedAt||snap.exportedAt,receipts:meta?.receipts||{},title:snap.deckName||ankiImportFileStem(name),cards:snap.cards,
+    return {name,marker,key,seen,publisher:meta?.publisher||null,serial:meta?.serial||0,revision:meta?.revision||null,updatedAt:meta?.updatedAt||snap.exportedAt,receipts:meta?.receipts||{},title:snap.deckName||ankiImportFileStem(name),cards:snap.cards,
       category:snap.category||'General',lastIndex:snap.lastIndex||0,lastCardId:snap.lastCardId||null,
       web:!!zip.file('ankisync-v31.json')};
   }
@@ -9607,26 +9747,14 @@ window.F31=(()=>{
     first(id);await persist();
     status(a.cards.length+' cards · '+reason+(a.web?' · V32 web changes are separate':''));
   }
-  async function selectArchive(root){
-    const files=[],stack=[{dir:root,path:''}];
-    while(stack.length){
-      const {dir,path}=stack.pop();
-      for await(const [name,entry] of dir.entries()){
-        if(name.startsWith('.')||/^AnkiSync[- ]/i.test(name)&&entry.kind==='directory')continue;
-        if(entry.kind==='directory')stack.push({dir:entry,path:path+name+'/'});
-        else if(/\.apkg$/i.test(name))files.push({kind:'file',label:path+name,name,entry});
-      }
-    }
-    check(files.length,'No .apkg found. Choose your Anki folder containing the original decks.');
-    return files.length===1?files[0]:choose('Choose a deck in '+root.name,files.sort((a,b)=>a.label.localeCompare(b.label)));
-  }
   const M=Manual34,native=window.AnkiNative;
   async function saveRollback(link,hash){
-    if(native)return; // Swift creates its own verified application-support copy.
-    check(idbDB,'Local backup storage unavailable. Original retained.');
+
+    check(window.shared37||idbDB,'Local backup storage unavailable. Original retained.');
     const file=await link.file.getFile();
     const blob=new Blob([await file.arrayBuffer()]);
     check(await M.digest(blob)===hash,'Original changed while saving recovery copy.');
+    if(window.shared37){link.backupBlob=blob;return}
     const key='rollback34:'+link.key;
     await new Promise((resolve,reject)=>{
       const tx=idbDB.transaction('state','readwrite');
@@ -9644,68 +9772,43 @@ window.F31=(()=>{
     });
   }
   async function downloadRollback(id){
-    const blob=await rollback(state()[id].key);
+    const blob=window.shared37?links.get(id)?.backupBlob:await rollback(state()[id].key);
     check(blob,'No recovery copy saved for this device yet.');
-    const a=document.createElement('a');a.href=URL.createObjectURL(blob);
-    a.download='Before-update-'+Date.now()+'.apkg';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+    return window.AnkiNative.exportApkg(blob,'Before-update-'+Date.now()+'.apkg');
   }
-  async function previousLibrary(){
-    const old=await new Promise((resolve,reject)=>{
-      const req=indexedDB.open(native?'AnkiSyncDB':'AnkiSyncDB-V33-Web');
-      req.onupgradeneeded=()=>req.transaction.abort();
-      req.onerror=()=>resolve(null);
-      req.onsuccess=()=>{
-        const db=req.result;
-        try{
-          const q=db.transaction('state','readonly').objectStore('state').get('app_state');
-          q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
-        }catch(e){reject(e)}finally{db.close()}
-      };
-    });
-    if(!old)return null;
-    const data=await ankiDecodeStoredState(old);
-    return ankiValidStoredState(data)?data:null;
-  }
-  async function recoverPrevious(){
-    const data=await previousLibrary();
-    check(data,'No earlier library found in this browser or app. Use an exported backup.');
-    const choice=await choose('Open a separate local copy',Object.values(data.decks).filter(d=>d.cards.length).map(d=>({kind:'file',label:d.name+' · '+d.cards.length+' cards',d})));
-    const d=choice.d;J.validCards(d.cards);
-    await local({...d,title:d.name+' · Recovery',name:d.sourceFileName||d.name+'.apkg'},'Recovery copy · Local only');
-  }
-  async function webLink(root,file,name,key){
-    const top=await root.getDirectoryHandle('AnkiSync-Changes',{create:true});
-    const dir=await top.getDirectoryHandle(key,{create:true});
-    const link={root,file,dir,name,key};link.backup=hash=>saveRollback(link,hash);return link;
-  }
-  async function connect(){
-    let item,root;
-    if(native){
-      const choice=await native.chooseFolder();
-      if(choice?.changed){
-        links.clear();cache.clear();
-        for(const id of Object.keys(state())){await remembered(id,null);tell(id,'Folder changed · Reconnect this deck')}
-        renderDecks();
+  async function connect(resume=false){
+    const files=await Dropbox36.decks();
+    if(resume&&files.length>1){
+      let found=false;
+      for(const id of Object.keys(state())){
+        const saved=await remembered(id);
+        const match=files.find(f=>saved&&f.id===saved.id&&f.account===saved.account&&f.path===saved.path);
+        if(match){await openItem(match);found=true}
       }
-      const files=(await native.listFiles()).filter(p=>/\.apkg$/i.test(p)).map(path=>({kind:'file',label:path,name:path.split('/').pop()}));
-      check(files.length,'No .apkg found in this folder.');
-      item=files.length===1?files[0]:await choose('Choose original .apkg',files);
-    }else{
-      root=await showDirectoryPicker({id:'anki39',mode:'readwrite'});
-      item=await selectArchive(root);
+      if(found)return;
     }
+    status('Dropbox connected');
+    check(files.length,'Copy the original .apkg into Dropbox → Apps → your app folder, then open a Dropbox deck.');
+    const item=files.length===1?files[0]:await choose('Choose a Dropbox original',files);
+    await openItem(item);
+  }
+  async function openItem(item){
     status('Reading '+item.name+'…');
-    const file=native?native.file34(item.label):item.entry;
+    const opened=Dropbox36.open(item),file=opened.file;
     const initial={name:item.name,file};
     const a=await M.readBase(initial,archive,true);
     check(!a.marker,'This is a version backup. Connect the original .apkg instead.');
     const id='journal_'+a.key;
     if(links.has(id)){
       const previous=links.get(id);
-      if(native)check(previous.path===item.label,'Already linked to another file. Disconnect it first.');
-      else if(previous.file.isSameEntry)check(await previous.file.isSameEntry(file),'Already linked to another file. Disconnect it first.');
+      check(previous.path===item.path&&previous.id===item.id&&previous.account===item.account,'Already linked to a different Dropbox file. Disconnect it first.');
     }
-    const link=native?native.link34(item.label,a.key):await webLink(root,file,item.name,a.key);
+    const link=opened.link(a.key);
+    link.dir.notice=mode=>{
+      link.updating=mode;
+      if(links.get(id)===link)showUpdates();
+    };
+    link.backup=hash=>saveRollback(link,hash);
     if(state()[id]?.floor){
       initial.floor=state()[id].floor;
       const known=initial.floor;
@@ -9714,14 +9817,6 @@ window.F31=(()=>{
     Object.assign(link,initial);
     const remote=await M.load(link,archive);
     if(!deck(id)){
-      const previous=await previousLibrary();
-      for(const prior of Object.values(previous?.decks||{})){
-        const history=prior.ankiJournal||previous.journal33?.[prior.id];
-        if(history?.key!==a.key)continue;
-        check(!history.pendingEvent&&!history.pending&&(!J.vector(history.seen)||J.covers(remote.seen,history.seen)),'Earlier app has outstanding changes. Recover the earlier copy before switching.');
-        if(J.vector(history.seen)&&J.covers(history.seen,remote.seen))
-          check(!J.diff(J.fingerprints(prior.cards),remote.cards).length,'Earlier local cards differ. Use Recover previous to check them first.');
-      }
       const current=appState.decks[id]={id,name:remote.title||a.title,category:a.category,
         cards:structuredClone(remote.cards),sourceFileName:item.name,ankiPortableJournalKey:a.key,lastIndex:0,lastCardId:a.lastCardId};
       current.lastIndex=Math.max(0,current.cards.findIndex(c=>c.id===a.lastCardId));
@@ -9733,9 +9828,9 @@ window.F31=(()=>{
       check(state()[id]?.key===a.key&&J.covers(remote.seen,state()[id].seen),'Older copy or missing updates. Local deck kept.');
       if(J.covers(state()[id].seen,remote.seen))check(!J.diff(state()[id].shadow,remote.cards).length,'Same checkpoint but different cards. Reconnect the original.');
     }
-    active=id;links.set(id,link);cache.set(id,remote);dirty.add(id);
-    await remembered(id,native?{path:item.label,key:a.key}:{root,file,name:item.name,key:a.key});
-    first(id);await scanNotices();await refresh(id);await persist();
+    active=id;links.set(id,link);showUpdates();cache.set(id,remote);dirty.add(id);
+    await remembered(id,{...item,key:a.key});
+    await refresh(id);first(id);await persist();
   }
   function archiveLabel(a){
     const time=Date.parse(a.updatedAt);
@@ -9744,30 +9839,12 @@ window.F31=(()=>{
   }
   function syncLabel(link){
     if(!link.base)return 'Waiting for archive';
-    return archiveLabel(link.base)+' · Saved locally · iCloud delivery unconfirmed';
+    return archiveLabel(link.base)+' · Dropbox checked';
   }
-  async function checkArchive(id,compare=false){
-    if(busy){status('Another check is running. Try again shortly.');return}
+  function checkArchive(id){
     const link=links.get(id);if(!link)return;
-    active=id;
-    let other='';
-    if(compare){
-      other=prompt('Enter the 12-character archive code shown on your other device. This compares saved archives only.');
-      if(other===null)return;
-      other=other.trim().replace(/[- ]/g,'').toUpperCase();
-      if(!/^[0-9A-F]{12}$/.test(other)){status('Enter the 12 letters and digits after Archive.',true);return}
-    }
-    return run(async()=>{
-      tell(id,'Reading the original file again…');
-      link.recheck=0;link.last=null;dirty.add(id);
-      await syncOne(id);
-      if(other){
-        const match=other===link.base.hash.slice(0,12).toUpperCase();
-        const message=match?'Archive codes match. Pending edits are separate.':'Different archive codes. Keep both files and check the iCloud folder before updating.';
-        tell(id,message+' '+messages.get(id),!match);
-        alert(message);
-      }
-    });
+    active=id;link.recheck=0;link.last=null;dirty.add(id);
+    return run(()=>syncOne(id));
   }
   async function rememberFloor(id,link){
     const s=state()[id],base=link.base;
@@ -9776,18 +9853,23 @@ window.F31=(()=>{
     s.floor=floor;link.floor=floor;
     await persist();
   }
+  function showUpdates(){
+    const notes=[];
+    for(const [id,link] of links){
+      const mode=link.updating,b=$('update40-'+id);
+      if(mode)notes.push(link.name+' · '+(mode==='self'?'Updating on this device. Keep this window open.':mode==='old'?'Old update notice. Check other devices before retrying.':'Update in progress on another device.'));
+      if(b){b.disabled=mode==='self'||mode==='peer';b.textContent=mode==='self'?'Updating…':mode==='peer'?'Update in progress':'Update .apkg'}
+    }
+    const bar=$('notice40');bar.hidden=!notes.length;bar.textContent=notes.join('  •  ');
+  }
   async function incorporate(id){
     const link=links.get(id),d=deck(id);
     check(link&&d,'Connect the original deck folder first.');
     check(!studying(),'Return to Decks before updating.');
-    if((await CloudNotice39.visible(link.dir)).length){await scanNotices();throw Error('Update in progress on another device. Please wait.')}
-    if(!confirm('Update '+link.name+' with available changes and remove only verified update files? Finish syncing iCloud first. Use Update on one device at a time.'))return;
-    return CloudNotice39.exclusive(link,on=>{
-      if(on){ours.add(id);notices.delete(id)}else ours.delete(id);
-      showNotice();
-    },async()=>{
+    if(!confirm('Update '+link.name+' with available changes and remove only verified update files? Check your latest edits here first.'+(window.shared37?' The backup lasts only for this session.':'')))return;
+    return link.dir.exclusive(async()=>{
     tell(id,'Checking changes…');
-    link.recheck=0;link.last=null;dirty.add(id);await refresh(id);
+    dirty.add(id);await refresh(id);
     const g=generation;
     let checked=null;
     const guard=r=>{check(!studying()&&g===generation&&deck(id)===d&&!state()[id].pending&&J.covers(state()[id].seen,r.seen)&&J.covers(r.seen,state()[id].seen)&&(checked===r||!J.diff(J.fingerprints(r.cards),d.cards).length),'Changes arrived during update. Retry from Decks.');checked=r};
@@ -9799,35 +9881,23 @@ window.F31=(()=>{
     },guard);
     cache.delete(id);
     await rememberFloor(id,link);
-    tell(id,(outcome.written?'Updated ':'No rewrite needed · Verified ')+link.name+' · '+d.cards.length+(d.cards.length===1?' card · ':' cards · ')+outcome.removed+(outcome.removed===1?' update removed':' updates removed')+(outcome.left?' · '+outcome.left+' unverified or new files retained':' · No pending changes visible here')+' · '+syncLabel(link));
+    tell(id,(outcome.written?'Updated ':'No rewrite needed · Verified ')+link.name+' · '+d.cards.length+(d.cards.length===1?' card · ':' cards · ')+outcome.removed+(outcome.removed===1?' update removed':' updates removed')+(outcome.left?' · '+outcome.left+' unverified or new files retained':' · No pending update files')+' · '+syncLabel(link));
     });
   }
   function manual(id){
     if(busy){status('Still checking changes. Try Update again in a moment.');return}
     active=id;return run(async()=>{try{await incorporate(id)}catch(e){tell(id,e.message,true);throw e}});
   }
-  function elapsed(ms){return (ms/1000).toFixed(1)+' s'}
-  function timing(id,link,text){
-    link.timing=text;
-    const el=$('timing-'+id);if(el)el.textContent=text;
-  }
   async function refresh(id){
     const link=links.get(id),dir=link?.dir,d=deck(id),s=state()[id];
     if(!dir||!d||!s)return;
-    if(!ours.has(id)&&(await CloudNotice39.visible(dir)).length){
-      notices.set(id,'Update in progress on another device. Please wait.');showNotice();
-      throw Error('Update in progress on another device. Changes will retry.');
-    }
-    const started=Date.now(),g=generation,prior=cache.get(id);
+    const g=generation,prior=cache.get(id);
     link.floor=s.floor;
     let remote=await M.load(link,archive);
     check(s.baseline===remote.baseline&&J.covers(remote.seen,s.seen),'Journal incomplete or replaced. No changes written.');
     await rememberFloor(id,link);
     cache.set(id,remote);
-    if(prior===remote&&!dirty.has(id)&&!s.pending&&J.covers(s.seen,remote.seen)){
-      if(!studying()&&messages.get(id)?.startsWith('Saved to the local journal'))reportProgress(id,d,remote,link);
-      return;
-    }
+    if(prior===remote&&!dirty.has(id)&&!s.pending&&J.covers(s.seen,remote.seen))return;
     if(g!==generation||deck(id)!==d)return;
     J.validCards(d.cards);
     if(s.pending){
@@ -9840,8 +9910,6 @@ window.F31=(()=>{
         remote=await M.load(link,archive);cache.set(id,remote);
       }
       check((remote.seen[s.device]||0)>=p.seq,'Waiting for written event.');
-      const took=Date.now()-Date.parse(p.createdAt);
-      if(took>=0)timing(id,link,'Last local change · Created to verified local file '+elapsed(took));
       s.shadow=s.pendingShadow;delete s.pendingShadow;delete s.pending;
       dirty.add(id);await persist();
       if(g!==generation||deck(id)!==d)return;
@@ -9854,44 +9922,37 @@ window.F31=(()=>{
       if(g!==generation||deck(id)!==d)return;
       return refresh(id);
     }
-    const current=J.covers(s.seen,remote.seen);
-    if(current)check(!J.diff(s.shadow,remote.cards).length,'Same checkpoint but different cards. Files retained.');
-    if(!current){
+    if(J.covers(s.seen,remote.seen))check(!J.diff(s.shadow,remote.cards).length,'Same checkpoint but different cards. Files retained.');
+    if(!J.covers(s.seen,remote.seen)){
       if(studying()){
         if(!J.diff(s.shadow,remote.cards).length){
           s.seen=remote.seen;await persist();
           if(g===generation)dirty.delete(id);
-          tell(id,'Saved to the local journal · iCloud delivery unconfirmed');
+          tell(id,'Saved to Dropbox · Return to Decks to refresh');
         }else tell(id,'Updates waiting · Return to Decks');
         return;
       }
-      const incoming=Array.from(link.arrivals||[]).filter(([device,e])=>device!==s.device&&e.seq>(s.seen[device]||0)&&Number.isFinite(e.created)).map(([,e])=>e.created);
       const cursor=d.cards[d.lastIndex]?.id;
       d.cards=structuredClone(remote.cards);d.lastIndex=Math.max(0,d.cards.findIndex(c=>c.id===cursor));
       if(remote.title)d.name=remote.title;
       s.shadow=J.fingerprints(remote.cards);s.seen=remote.seen;
       await persist();renderDecks();refreshAnkiImportDeckOptions();
-      if(incoming.length){
-        const now=Date.now(),age=now-Math.max(...incoming);
-        timing(id,link,'Latest incoming change · '+(age>=0?'Created to display ≈ '+elapsed(age):'Device clocks differ')+' · Receiving check '+elapsed(now-started));
-      }
     }
     if(g===generation)dirty.delete(id);
-    reportProgress(id,d,remote,link);
-  }
-  function reportProgress(id,d,remote,link){
     tell(id,d.cards.length+' cards · '+remote.count+' pending updates · '+(remote.held?remote.held+' older files unverified · ':'')+syncLabel(link));
   }
   async function syncOne(id){
     try{await refresh(id)}
     catch(e){tell(id,e.message,true);throw e}
   }
-  function all(targets){
-    if(!ready||!links.size)return;
-    if(busy){queued=true;return}
+  function all(){
+    clearTimeout(timer);
+    if(!ready)return;
+    if(busy){clearTimeout(timer);timer=setTimeout(all,500);return}
+    if(!links.size)return;
     return run(async()=>{
       const errors=[];
-      for(const id of targets instanceof Set?targets:links.keys())try{await syncOne(id)}catch(e){errors.push(e.message)}
+      for(const id of links.keys())try{await syncOne(id)}catch(e){errors.push(e.message)}
       if(errors.length)throw Error(errors.join(' '));
     });
   }
@@ -9899,71 +9960,66 @@ window.F31=(()=>{
     if(!state()[id])return;
     const text=document.createElement('div');text.id='journal-'+id;
     text.className='text-xs text-slate-400 py-2';
-    text.textContent=messages.get(id)||(links.has(id)?'Checking journal…':'Reconnect Anki folder');
+    text.textContent=messages.get(id)||(links.has(id)?'Checking journal…':'Reconnect Dropbox');
     parent.parentElement.before(text);
-    if(links.has(id)){
-      const details=document.createElement('div');details.id='timing-'+id;
-      details.className='text-xs text-slate-400 py-2';details.textContent=links.get(id)?.timing||'';
-      parent.appendChild(details);
-      const button=document.createElement('button');button.className='manual34';button.textContent='Update .apkg';
-      button.id='update39-'+id;button.disabled=ours.has(id)||notices.has(id);button.onclick=()=>manual(id);parent.parentElement.before(button);
-      for(const compare of [false,true]){
-        const control=document.createElement('button');control.type='button';
-        control.textContent=compare?'Compare archive codes':'Check archive now';
-        control.className='text-xs text-indigo-300 p-2 underline';
-        control.onclick=()=>checkArchive(id,compare);
-        if(compare)parent.appendChild(control);else parent.parentElement.before(control);
-      }
-      if(!native){
-        const recovery=document.createElement('button');recovery.className='text-xs text-indigo-300 p-2';
-        recovery.textContent='Download pre-update backup';recovery.onclick=()=>run(()=>downloadRollback(id));parent.appendChild(recovery);
-      }
+    if(!links.has(id))return;
+    function action(label,fn,main=false){
+      const b=document.createElement('button');b.type='button';b.textContent=label;
+      b.className=main?'manual34':'text-xs text-indigo-300 p-2 underline';
+      if(main)b.id='update40-'+id;
+      b.onclick=fn;
+      if(main)parent.parentElement.before(b);else parent.appendChild(b);
     }
+    action('Update .apkg',()=>manual(id),true);showUpdates();
+    action('Export pre-update backup',()=>run(()=>downloadRollback(id)));
+    action('Refresh from Dropbox',()=>checkArchive(id));
+    action('Disconnect',()=>run(async()=>{
+      await syncOne(id);
+      check(!state()[id]?.pending,'Changes waiting. Try again after syncing.');
+      links.delete(id);showUpdates();cache.delete(id);await remembered(id,null);
+      tell(id,'Disconnected · Local copy');renderDecks();
+    }));
   }
   function boot(){
     ready=true;
-    status((native||window.showDirectoryPicker)?'Select your Anki folder in iCloud Drive. Changes save separately until you press Update .apkg.':'Local study only. Use the V39 app or desktop Chrome or Edge for folder updates.');
+    status('Connect Dropbox to share changes. Update the original deck here after your devices finish syncing.');
+    $('logout36').onclick=()=>busy?status('Finishing a check. Please tap Sign out again in a moment.'):run(async()=>{
+      if(links.size){
+        try{for(const id of links.keys())await syncOne(id)}
+        catch(e){if(!confirm('Sync incomplete. Export a backup before leaving. Sign out anyway and discard any unsaved session edits?'))throw e}
+      }
+      if(window.shared37&&Object.keys(appState.decks).some(id=>!links.has(id)&&appState.decks[id]?.cards?.length)&&!confirm('Local or disconnected decks will disappear. Sign out anyway?'))return;
+      await Dropbox36.logout();
+      ready=false;links.clear();cache.clear();messages.clear();
+      document.body.replaceChildren();location.reload();
+    });
     $('open31').onclick=()=>$('files31').click();
     $('files31').onchange=e=>{
       const f=e.target.files[0];e.target.value='';
       if(f)run(async()=>{status('Reading '+f.name+'…');await local(await archive(f,f.name))});
     };
-    $('recover34').onclick=()=>run(recoverPrevious);
-    $('folder31').onclick=()=>run(connect);
-    $('deck32').onchange=e=>{active=e.target.value;status(messages.get(active)||'Reconnect Anki folder')};
 
-    $('leave31').onclick=()=>run(async()=>{
-      const id=active;links.delete(id);cache.delete(id);
-      await remembered(id,null);tell(id,'Disconnected · Local changes kept');renderDecks();
-    });
-    if((native||window.showDirectoryPicker)&&Object.keys(state()).length)run(async()=>{
-      for(const id of Object.keys(state()))if(deck(id)){
-        const dir=await remembered(id);
-        try{
-          if(native&&dir?.path)links.set(id,native.link34(dir.path,dir.key));
-          else if(dir?.root&&await dir.root.queryPermission({mode:'readwrite'})==='granted')
-            links.set(id,await webLink(dir.root,dir.file,dir.name,dir.key));
-          else {tell(id,'Connect folder to resume');continue}
-          dirty.add(id);
-        }catch(e){tell(id,e.message,true)}
-      }
-      renderDecks();setTimeout(all,0);
-    });
+    $('folder31').onclick=()=>run(()=>connect());
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)for(const link of links.values())link.recheck=0;clearTimeout(timer);all()});
-    document.addEventListener('visibilitychange',scanNotices);
-    window.addEventListener?.('focus',scanNotices);
-    setInterval(scanNotices,1250);
-    setInterval(()=>{if(!document.hidden)all()},15000);
+    let live=false;
+    const report=msg=>{live=msg==='Watching Dropbox';$('signal37').textContent=(window.shared37?'Shared · ':'Personal · ')+msg};
+    if(Dropbox36.connected()){
+      report('Connecting…');
+      Dropbox36.watch(all,report);
+      run(()=>connect(true));
+    }else status('Local session · Export before closing.');
+    let last=Date.now();
+    setInterval(()=>{if(!document.hidden&&(!live||Date.now()-last>=60000)){last=Date.now();all()}},15000);
+    window.addEventListener('beforeunload',e=>{if(ready&&window.shared37&&(busy||dirty.size||Object.keys(appState.decks).some(id=>!links.has(id)&&appState.decks[id]?.cards?.length))){e.preventDefault();e.returnValue=''}});
   }
   function forget(id){
     if(!state()[id])return;
-    links.delete(id);cache.delete(id);delete state()[id];dirty.delete(id);
+    links.delete(id);showUpdates();cache.delete(id);delete state()[id];dirty.delete(id);
     remembered(id,null);status('Local deck removed · Shared journal retained');
   }
   return {boot,tile,changed,forget,home:all,manualSnapshot:(zip,name)=>run(async()=>local(await snapshot(zip,name))),
     beforeStudy:async id=>{
       if(!links.has(id))return true;
-      if(ours.has(id)||notices.has(id)){showNotice();return false}
       if(busy){status('Checking journal. Try Study again in a moment.');return false}
       return await run(()=>syncOne(id))||confirm('Sync paused. Study the saved local cards offline?');
     }};

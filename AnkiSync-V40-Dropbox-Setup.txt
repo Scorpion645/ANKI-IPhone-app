@@ -1,0 +1,31 @@
+AnkiSync V40  |  Dropbox on Windows, Mac, iPhone and iPad
+
+USE ONE CURRENT COPY
+1. Keep backups of each device’s decks, including local-only edits, and the existing Dropbox and iCloud folders. Finish pending edits before replacing the iOS app. V40 uses a new local deck cache. It does not import unsent edits from another version.
+2. If Dropbox already has the latest archive and matching updates, use them in place. If iCloud has the latest edits, wait for them on one V39 device, compare your newest cards and review counts, and run Update .apkg there once. Verify the result before copying the updated original into Dropbox → Apps → My Anki. Keep the original iCloud files as backups and stop using the iCloud build for this deck.
+3. If there is already an older Dropbox deck, preserve the old archive and its matching AnkiSync-Changes subfolder together outside My Anki before switching. Do not overwrite a deck with unique edits or mix two histories. If you cannot identify the matching folder or the latest copy, stop and compare backups. Do not choose by size or timestamp alone. A good first test is a separate deck with its own ID. Renaming a copy does not change its ID.
+4. Use one original AnkiSync .apkg per deck in Apps → My Anki. The linked workflow expects AnkiSync archive metadata. For a standard Anki package, use Import locally and export an AnkiSync .apkg first. Test with a backup. Keep private decks and change files out of GitHub.
+
+CONNECT
+Use your existing My Anki Dropbox app and the same Dropbox account on every device. The public app key from the previous build is prefilled. No app secret or access token goes in the HTML. In https://www.dropbox.com/developers/apps select My Anki. Under Permissions check files.metadata.read, files.content.read and files.content.write. Keep public clients enabled. Under Settings → OAuth 2 → Redirect URIs, keep this exact entry for the native app and the web folder below.
+https://scorpion645.github.io/AnkiSync-V26-web/dropbox37/return.html
+Use Connection settings → Use a one-time code instead if the return page is unavailable. Paste the code only into your app. The single HTML opened from disk uses this method. On a personal device, select Remember me before connecting to keep your login and local deck cache. On a shared computer leave it off, verify that your changes reached Dropbox and sign out before leaving. Shared mode loses unsent changes and local backups when the tab closes.
+
+PC / MAC
+Open AnkiSync-V40-Dropbox.html directly in Chrome or Edge with internet access. No desktop sync client or local Dropbox folder selection is needed. The interface loads libraries from the internet. Choose Open Dropbox deck if the deck does not open automatically. Open local copy is for offline file inspection and does not link a deck.
+
+GITHUB PAGES (optional)
+Extract the full source ZIP. In Scorpion645/AnkiSync-V26-web, back up the current published folder and upload only the two files in dropbox37 to the same dropbox37 directory of the Pages publishing source. Keep index.html and return.html together. After deployment check https://scorpion645.github.io/AnkiSync-V26-web/dropbox37/ for V40 · Dropbox. An old version label means you are not running this build. No GitHub changes are made by downloading this package.
+
+IPHONE / IPAD
+Extract the iPhone-iPad-Source ZIP. Use its contents at the root of your ANKI-IPhone-app repository. The full source ZIP has the identical files under ios/. Replace the AnkiSync folder, project.yml, Build-on-Mac.command and .github/workflows/build-ipa.yml from the package. Include the hidden .github folder or retain the existing workflow if identical. Do not nest the project or upload the ZIP as the project. Verify AnkiSync/Info.plist has 4.0.0 and build 47, the viewer uses Dropbox and AnkiSync/Resources/AnkiSync.html displays V40.
+Run Build AnkiSync unsigned IPA in Actions only within your available free allowance. Unzip the resulting artifact, sign it with your usual method and install on both devices. Alternatively use XcodeGen and Xcode on Mac with bash Build-on-Mac.command in the iOS source root. Select the existing bundle ID and signing team. No compiled IPA is included. Always back up before replacing an app.
+
+DAILY USE
+Study or edit on any device. Return to Decks and keep it open until the small change uploads. Verify it on another device. If needed use More Tools → Refresh from Dropbox. Incoming changes to a card being studied can wait until you return to Decks.
+Any linked V40 client can press Update .apkg. Use one device at a time. Keep it open through verification and cleanup. Another connected client may display an update banner after detecting the temporary marker. The marker coordinates V40 clients. Earlier builds do not observe it. Close older builds before using V40.
+A successful update reads back the archive and removes verified incorporated change files. Offline, late, conflicting and unverified changes may remain. Empty folders can remain. If interrupted, refresh and check the archive and newest cards first. After 20 minutes an abandoned marker can be replaced on confirmation only after you have checked that no device is still updating. Never delete the entire changes folder to clear an error.
+For a recovery copy, use More Tools → Export pre-update backup on the device that did the update, if available. Keep independent backups.
+
+TESTS
+The full source contains simulated Dropbox and archive tests. With Node 24 in the extracted root, install jszip using npm install --no-save jszip@3.10.1. Run node test40.cjs and node auth-test40.cjs. These tests use simulated API responses. They do not measure real Dropbox speed, sign an iOS build or access your account.
