@@ -155,7 +155,7 @@
 
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
-  <title>AnkiSync v39 — iCloud Drive</title>
+  <title>AnkiSync v39.1 — iCloud Drive</title>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
@@ -1655,7 +1655,7 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
         <span id="ankisyncDisplayedRevision" class="text-xs font-semibold text-slate-400 whitespace-nowrap" aria-label="AnkiSync interface revision"></span>
         <script id="ankisync-display-revision">
                 const revision = document.querySelector('meta[name="ankisync-ui-revision"]').content;
-                document.getElementById('ankisyncDisplayedRevision').textContent = 'v' + revision + (window.AnkiNative?' iOS · iCloud':' Web · iCloud');
+                document.getElementById('ankisyncDisplayedRevision').textContent = 'v' + revision + '.1' + (window.AnkiNative?' iOS · iCloud':' Web · iCloud');
               </script>
       </div>
 
@@ -9347,9 +9347,10 @@ return {load,readBase,update,digest,sha};
 globalThis.CloudNotice39=(()=>{
  const pattern=/^updating-(\d{13})-(ios|mac|pc|web)-([a-f0-9]{32})\.json$/;
  const ttl=600000;
- async function visible(dir){
+ async function visible(dir,events){
    const active=[];
    for await(const item of dir.keys()){
+     if(events&&/^device-.*[.]json$/i.test(item))events.push(item);
      const name=item.replace(/^\.(updating-.*)\.icloud$/,'$1');
      if(!name.startsWith('updating-'))continue;
      const m=pattern.exec(name);
@@ -9418,24 +9419,34 @@ window.F31=(()=>{
     }
     bar.hidden=!rows.length;bar.textContent=rows.join('  •  ');
   }
-  let scanning=false;
+  let scanning=false,queued=false;
   async function scanNotices(){
     if(scanning||document.hidden)return;
-    scanning=true;
+    scanning=true;let wake=false;
     try{
       for(const [id,link] of links){
         if(ours.has(id))continue;
         const old=notices.get(id);
         try{
-          const files=await CloudNotice39.visible(link.dir);
+          const events=[];
+          const files=await CloudNotice39.visible(link.dir,events);
           if(links.get(id)!==link||ours.has(id))continue;
           if(files.length)notices.set(id,'Update in progress on another device. Wait before updating this deck.');
-          else notices.delete(id);
+          else {
+            notices.delete(id);
+            if(!link.last&&events.length)wake=true;
+            if(link.last&&JSON.stringify(events.sort())!==JSON.stringify(link.last.names)){
+              const names=new Set(events);
+              if(link.last.names.some(n=>!names.has(n)))link.recheck=0;
+              wake=true;
+            }
+          }
         }catch{notices.set(id,'Unable to check update status. Reconnect your iCloud folder.')}
-        if(old&&!notices.has(id)){link.last=null;link.recheck=0;dirty.add(id);setTimeout(all,0)}
+        if(old&&!notices.has(id)){link.last=null;link.recheck=0;dirty.add(id);wake=true}
       }
       showNotice();
     }finally{scanning=false}
+    if(wake&&!document.hidden)await all();
   }
 
   function status(text,error=false){
@@ -9455,7 +9466,7 @@ window.F31=(()=>{
     busy=true;
     try{await fn();return true}
     catch(e){if(e.name!=='AbortError')status(e.message||String(e),true);else status('Cancelled');return false}
-    finally{busy=false}
+    finally{busy=false;if(queued){queued=false;setTimeout(all,0)}}
   }
   function remembered(id,value){
     return new Promise(resolve=>{
@@ -9494,7 +9505,7 @@ window.F31=(()=>{
     if(!ready||saving)return;
     generation++;
     for(const id of Object.keys(state()))if(deck(id))dirty.add(id);
-    clearTimeout(timer);timer=setTimeout(all,800);
+    clearTimeout(timer);timer=setTimeout(all,350);
   }
   function first(id){
     appState.selectedCategory='ALL';
@@ -9752,7 +9763,10 @@ window.F31=(()=>{
     check(s.baseline===remote.baseline&&J.covers(remote.seen,s.seen),'Journal incomplete or replaced. No changes written.');
     await rememberFloor(id,link);
     cache.set(id,remote);
-    if(prior===remote&&!dirty.has(id)&&!s.pending&&J.covers(s.seen,remote.seen))return;
+    if(prior===remote&&!dirty.has(id)&&!s.pending&&J.covers(s.seen,remote.seen)){
+      if(!studying()&&messages.get(id)?.startsWith('Saved to the local journal'))reportProgress(id,d,remote,link);
+      return;
+    }
     if(g!==generation||deck(id)!==d)return;
     J.validCards(d.cards);
     if(s.pending){
@@ -9794,6 +9808,9 @@ window.F31=(()=>{
       await persist();renderDecks();refreshAnkiImportDeckOptions();
     }
     if(g===generation)dirty.delete(id);
+    reportProgress(id,d,remote,link);
+  }
+  function reportProgress(id,d,remote,link){
     tell(id,d.cards.length+' cards · '+remote.count+' pending updates · '+(remote.held?remote.held+' older files unverified · ':'')+syncLabel(link));
   }
   async function syncOne(id){
@@ -9801,7 +9818,8 @@ window.F31=(()=>{
     catch(e){tell(id,e.message,true);throw e}
   }
   function all(){
-    if(!ready||busy||!links.size)return;
+    if(!ready||!links.size)return;
+    if(busy){queued=true;return}
     return run(async()=>{
       const errors=[];
       for(const id of links.keys())try{await syncOne(id)}catch(e){errors.push(e.message)}
@@ -9861,7 +9879,7 @@ window.F31=(()=>{
     });
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)for(const link of links.values())link.recheck=0;clearTimeout(timer);all()});
     document.addEventListener('visibilitychange',scanNotices);
-    setInterval(scanNotices,2500);
+    setInterval(scanNotices,2000);
     setInterval(()=>{if(!document.hidden)all()},15000);
   }
   function forget(id){
