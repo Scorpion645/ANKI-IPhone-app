@@ -2,7 +2,13 @@
 
 <html lang="en">
 <head>
-<meta name="ankisync-ui-revision" content="36"><meta name="theme-color" content="#10182c">
+<meta name="referrer" content="no-referrer">
+<script>
+window.shared37=true;window.prefix37='AS37-volatile';
+window.storage37={getItem:()=>null,setItem(){},removeItem(){}};
+addEventListener('pageshow',event=>{if(event.persisted)location.reload()});
+</script>
+<meta name="ankisync-ui-revision" content="38"><meta name="theme-color" content="#10182c">
 <script>window.AnkiIndependentMode=()=>true;</script>
 <script id="ankisync-ios-native-file-bridge">
 /* Native-only extension. It does not modify card formatting or review logic. */
@@ -16,12 +22,7 @@
   function call(action,extra={}) {
     const id='native_'+(++counter);
     return new Promise((resolve,reject)=>{
-      let timeout=null;
-      const settle=fn=>value=>{if(timeout!==null)clearTimeout(timeout);fn(value);};
-      pending.set(id,{resolve:settle(resolve),reject:settle(reject),chunks:[],received:0,name:''});
-      if(/^journal/.test(action)||action==='status')timeout=setTimeout(()=>{
-        const item=pending.get(id);if(!item)return;pending.delete(id);item.reject(new Error('Dropbox response timed out; will retry when available.'));
-      },action==='journalRead'||action==='journalCommit'?180000:60000);
+      pending.set(id,{resolve,reject});
       try{channel.postMessage({id,action,...extra});}
       catch(err){const item=pending.get(id);pending.delete(id);item?.reject(err);}
 
@@ -30,33 +31,11 @@
   const native={
     available:true,
     openDropbox:url=>call('openDropbox',{url}),
+    secure37:(operation,value)=>call('secure37',{operation,value}),
+    signIn37:url=>call('authorize37',{url,ephemeral:!document.getElementById('personal37').checked}),
     __deliver:(message)=>{
       if(!message||typeof message.id!=='string') return;
       const item=pending.get(message.id);if(!item)return;
-      if(message.kind==='start') {
-        if(!Number.isSafeInteger(message.size)||message.size<0||message.size>MAX_BYTES){
-          pending.delete(message.id);item.reject(new Error('Selected .apkg is too large for this bridge (512 MB maximum).'));return;
-        }
-        item.name=message.name;item.size=message.size;
-        return;
-      }
-      if(message.kind==='chunk'){
-        try{
-          const raw=atob(message.data);
-          const bytes=new Uint8Array(raw.length);
-          for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
-          item.received+=bytes.length;
-          if(item.received>MAX_BYTES || (item.size!==undefined&&item.received>item.size))throw new Error('Native file transfer exceeded its expected size');
-          item.chunks.push(bytes);
-        }catch(err){pending.delete(message.id);item.reject(err);}
-        return;
-      }
-      if(message.kind==='complete'){
-        pending.delete(message.id);
-        if(item.received!==item.size){item.reject(new Error('Incomplete original file transfer; nothing was imported.'));return;}
-        item.resolve(new File(item.chunks,item.name,{type:'application/octet-stream'}));
-        return;
-      }
       if(message.kind==='result') {
         pending.delete(message.id);
         if(message.ok)item.resolve(message.data);
@@ -90,7 +69,7 @@
 
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
-  <title>AnkiSync v36 — Dropbox</title>
+  <title>AnkiSync v38 — Dropbox</title>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
@@ -1497,27 +1476,6 @@ async function expand(zip){
   for(const [n,raw] of restored)zip.file(n,raw);
   zip.remove(NAME);return zip;
 }
-async function compact(zip){
-  if(zip.file(NAME))throw Error('Archive must be expanded before compacting');
-  const assets=[],index=new Map(),entries=[];let total=0,duplicated=0;
-  for(const name of NAMES){
-    const f=zip.file(name);if(!f)return false;
-    const text=await f.async('string'),bytes=enc.encode(text);total+=bytes.length;if(total>LIMIT)return false;
-    const parts=[];let pos=0;
-    for(const m of text.matchAll(uri)){
-      if(m[0].length<1024)continue;
-      parts.push(text.slice(pos,m.index));pos=m.index+m[0].length;
-      let i=index.get(m[0]);if(i===undefined){i=assets.length;index.set(m[0],i);assets.push(m[0]);}else duplicated+=m[0].length;
-      parts.push(i);
-    }
-    parts.push(text.slice(pos));if(parts.length>MAX_ITEMS||assets.length>MAX_ITEMS)return false;
-    entries.push({name,bytes:bytes.length,sha256:await digest(bytes),parts});
-  }
-  if(duplicated<65536)return false;
-  zip.file(NAME,JSON.stringify({format:'AnkiSyncCompactArchive',version:1,assets,entries}));
-  for(const n of NAMES)zip.file(n,stub(n));
-  return true;
-}
 async function checkFile(file){
   const zip=await JSZip.loadAsync(file),isCompact=!!zip.file(NAME);await expand(zip);
   const required=['collection.anki2','ankisync-progress.json',...NAMES];
@@ -1530,7 +1488,7 @@ async function checkFile(file){
   if(new Set(a).size!==count||JSON.stringify(a)!==JSON.stringify(b))throw Error('Card identity mismatch');
   return {isCompact,count,reviewed:snapshot.cards.filter(c=>c.reviewData).length,key:journal.history.manifest.key,events:journal.history.events.length};
 }
-root.AnkiSyncCompact=Object.freeze({NAME,expand,compact,checkFile});
+root.AnkiSyncCompact=Object.freeze({NAME,expand,checkFile});
 root.ankiCompactCheck=()=>{
   const input=document.createElement('input');input.type='file';input.accept='.apkg,.colpkg';
   input.onchange=async()=>{const f=input.files?.[0];if(!f)return;try{const r=await checkFile(f);alert('Read-only archive check passed\n'+(r.isCompact?'Compact v1':'Legacy format')+'\nCards: '+r.count+'\nReviewed: '+r.reviewed+'\nJournal: '+r.key+'\nEvents: '+r.events+'\nNo decks were imported or modified.');}catch(e){alert('Archive check failed: '+e.message+'\nNo decks were modified.');}};input.click();
@@ -1546,8 +1504,6 @@ root.ankiCompactCheck=()=>{
 .anki-deck-tile .anki-plain-sync {margin:4px 0 0;line-height:1.45;overflow-wrap:anywhere;}
 .anki-deck-tile .anki-deck-tools-content button {min-height:34px;max-width:100%;overflow-wrap:anywhere;}
 .anki-deck-tile .anki-deck-tools-content details {overflow-wrap:anywhere;}
-#ankiSimplePublisher {display:none!important;} 
-body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!important;}
 #toastContainer {right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));width:min(360px,calc(100vw - 24px));}
 #toastContainer .toast-message {animation:slideInUp .2s ease;display:flex;align-items:flex-start;gap:12px;line-height:1.4;overflow-wrap:anywhere;white-space:normal;padding:10px 12px;font-weight:500;}
 #toastContainer .toast-message span {flex:1;min-width:0;}
@@ -1576,7 +1532,38 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
 #ankiReadImageZoom .anki-zoom-scroll.anki-image-panning { cursor:grabbing; user-select:none; }
 </style>
 </head>
-<body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col font-sans antialiased selection:bg-indigo-500 selection:text-white">
+<body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col font-sans antialiased selection:bg-indigo-500 selection:text-white"><style>
+#gate37{position:fixed;inset:0;z-index:2147483600;overflow:auto;background:radial-gradient(ellipse at 50% 0%,#222849,#0c1324 70%);color:#eff4ff;display:grid;align-items:center;padding:24px;font:15px/1.5 system-ui;text-align:left}
+#gate37[hidden]{display:none!important}
+#gate37 section{box-sizing:border-box;margin:auto;width:min(100%,420px);padding:30px;border-radius:24px;background:#19243a;border:1px solid #31405b;box-shadow:0 28px 60px #06091155}
+#gate37 h1{font:700 28px/1.3 system-ui;letter-spacing:-1px;margin:12px 0}
+#gate37 small{color:#aabbd4;font-size:13px}
+#gate37 button{display:block;width:100%;border:0;cursor:pointer;background:#5447e8;color:white;border-radius:12px;font-weight:650;padding:13px 10px;margin:16px 0 0}
+#gate37 button:disabled{opacity:.5}
+#gate37 .sub37{background:transparent;border:1px solid #465475;margin-top:8px;color:#ced8eb}
+#gate37 label{display:block;margin-top:24px}
+#gate37 input[type=checkbox]{width:17px;height:17px;vertical-align:middle;accent-color:#7966f8}
+#gate37 summary{cursor:pointer;margin-top:18px;color:#b1bfd5;font-size:13px}
+#gate37 input[type=text]{width:100%;padding:9px;color:white;background:#10182c;border-radius:8px}
+#notice37{color:#92eddb;margin-top:16px;overflow-wrap:anywhere}
+#tools31 #signal37{color:#9cdace;font-size:12px}
+</style>
+<div id="gate37" role="dialog" aria-label="AnkiSync access" aria-modal="true"><section>
+<svg width="46" height="46" viewBox="0 0 46 46"><rect width="46" height="46" rx="14" fill="#7359ea"/><path d="M9 17 23 10 37 17 23 24Z" fill="white"/><path d="m10 23 13 7 13-7M10 29l13 7 13-7" fill="none" stroke="white" stroke-width="3" stroke-linejoin="round"/></svg>
+<h1>AnkiSync <small>V38 · Dropbox</small></h1>
+<p>Study across devices. Study here. Use AnkiSync Web to update the original deck.</p>
+<label><input type="checkbox" id="personal37"> Remember me on this personal device</label>
+<small id="privacy37">Shared computer · Decks stay in memory for this tab. Sign out when finished.</small>
+<button id="go37" disabled>Continue with Dropbox</button>
+<button id="local37" class="sub37">Open local files only</button>
+<div role="status" id="notice37"></div>
+<details><summary>Connection settings</summary>
+<label>Public Dropbox app key<input id="key37" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" value="dtn5ak55j4t19cp"></label>
+<button id="manual37" class="sub37">Use a one-time code instead</button>
+<button id="forget37" class="sub37">Forget saved sign-in</button>
+</details>
+</section></div>
+
 
   <header id="appHeader" class="bg-slate-800/80 backdrop-blur border-b border-slate-700 sticky top-0 z-50 transition-all duration-300">
     <div class="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
@@ -1624,21 +1611,15 @@ body:has(#view-study:not(.hidden)) #tools31{margin:0 0 6px}
 .anki-deck-tools summary{cursor:pointer}
 </style>
 <style>
-#tools31 #merge31,.manual34 {background:#087f68;color:white;font-weight:600;border-radius:12px;padding:10px 14px}
-.manual34 {width:100%;font-size:14px;margin:2px 0 12px}
-.manual34:hover,#tools31 #merge31:hover {background:#096655}
 #tools31{flex-wrap:wrap}#tools31 output{overflow-wrap:anywhere}
 </style><section id="tools31">
   <output id="status31" role="status" aria-live="polite">Loading library…</output>
   <input type="file" id="files31" accept=".apkg" hidden>
-  <button id="recover34">Recover previous</button>
+  <span id="signal37" role="status"></span>
   <button id="open31">Open local copy</button>
   <button id="folder31" hidden>Connect Dropbox</button>
   <button id="logout36" hidden>Sign out</button>
-  <select aria-label="Linked deck" id="deck32" hidden style="max-width:240px;color:inherit;background:inherit"></select>
 
-  <button id="merge31" hidden>Update .apkg</button>
-  <button id="leave31" hidden>Disconnect</button>
 </section>
     <div id="appTabBar" class="flex bg-slate-800/90 p-1.5 rounded-2xl border border-slate-700/60 mb-6 shadow-lg overflow-x-auto transition-all duration-300">
       <button onclick="switchTab('decks')" id="tab-btn-decks" class="tab-btn flex-1 min-w-[90px] py-2.5 px-3 rounded-xl font-medium text-sm flex items-center justify-center space-x-2 transition-all duration-200 bg-indigo-600 text-white shadow">
@@ -3079,8 +3060,10 @@ function promptCreateDeck() {
     let sketchTool = 'pen';
 
     window.addEventListener('DOMContentLoaded', async () => {
-      if(navigator.locks && !await new Promise(resolve=>{
-        navigator.locks.request('AnkiSync34-library',{ifAvailable:true},lock=>{
+      await Dropbox36.start();
+      if(!window.shared37)window.storage37=localStorage;
+      if(!window.shared37&&navigator.locks && !await new Promise(resolve=>{
+        navigator.locks.request(window.prefix37+'-library',{ifAvailable:true},lock=>{
           resolve(!!lock);
           if(lock)return new Promise(()=>{});
         }).catch(()=>resolve(true));
@@ -3090,7 +3073,7 @@ function promptCreateDeck() {
         document.getElementById('status31').textContent='AnkiSync is open in another tab. Close it and reload here.';
         return;
       }
-      const storageReady=await initIndexedDB();
+      const storageReady=window.shared37||await initIndexedDB();
       await loadStateFromIDB();
       if(!storageReady) console.warn('Persistent browser storage unavailable; progress may not survive closing the page.');
       loadEmbeddedStudyBackup();
@@ -3129,7 +3112,7 @@ function promptCreateDeck() {
         const watchdog = setTimeout(() => finish(false,
           new Error('IndexedDB did not open within 5 seconds; another tab or browser storage policy may be blocking it.')), 5000);
         try {
-          request = indexedDB.open('AnkiSyncDB-V34-Web', 1);
+          request = indexedDB.open('AnkiSyncDB-'+window.prefix37, 1);
           request.onerror = () => finish(false, request.error || new Error('IndexedDB open request failed'));
           request.onblocked = () => finish(false, new Error('IndexedDB upgrade blocked by another open tab'));
           request.onsuccess = e => {
@@ -3168,14 +3151,14 @@ function promptCreateDeck() {
     async function ankiReadBrowserBackup() {
       const candidates=[];
       try {
-        const legacy=localStorage.getItem('V34-Web:' + ANKI_BROWSER_BACKUP_KEY);
+        const legacy=window.storage37.getItem(window.prefix37+':' + ANKI_BROWSER_BACKUP_KEY);
         if (legacy) {
           const parsed=JSON.parse(legacy);
           if (ankiValidStoredState(parsed)) candidates.push(parsed);
         }
       } catch(error) { console.warn('Could not read older browser backup:',error); }
       try {
-        const compressed=localStorage.getItem('V34-Web:' + ANKI_BROWSER_COMPRESSED_BACKUP_KEY);
+        const compressed=window.storage37.getItem(window.prefix37+':' + ANKI_BROWSER_COMPRESSED_BACKUP_KEY);
         if (compressed) {
           const envelope=JSON.parse(compressed);
           if (envelope.__ankiStorageFormat !== 'gzip-base64-v1' || !envelope.data)
@@ -3198,7 +3181,7 @@ function promptCreateDeck() {
       try {
         const value = serialized === null ? JSON.stringify(snapshot) : serialized;
         if (value.length > ANKI_BROWSER_BACKUP_MAX_CHARS) return false;
-        localStorage.setItem('V34-Web:' + ANKI_BROWSER_BACKUP_KEY, value);
+        window.storage37.setItem(window.prefix37+':' + ANKI_BROWSER_BACKUP_KEY, value);
         return true;
       } catch(e) { console.warn('Small browser backup unavailable:',e); return false; }
     }
@@ -3220,7 +3203,7 @@ function promptCreateDeck() {
           browserSavedAt:savedAt,
           data:btoa(binary)
         });
-        localStorage.setItem('V34-Web:' + ANKI_BROWSER_COMPRESSED_BACKUP_KEY,envelope);
+        window.storage37.setItem(window.prefix37+':' + ANKI_BROWSER_COMPRESSED_BACKUP_KEY,envelope);
         return true;
       } catch(error) {
         ankiLastStorageError=error;
@@ -3320,6 +3303,7 @@ function promptCreateDeck() {
       ankiReconcileStarredDeck();
       ankiLastBrowserSaveAt = Math.max(Date.now(), ankiLastBrowserSaveAt + 1);
       window.F31?.changed();
+      if(window.shared37)return Promise.resolve(true);
       const snapshot = {
         journal33:appState.journal33, decks: appState.decks,
         pendingStarredLinks: appState.pendingStarredLinks || [],
@@ -3575,7 +3559,7 @@ function promptCreateDeck() {
       try {
         const buildOnly=!!exportOptions?.buildOnly;
         const forceDownload=!!exportOptions?.forceDownload;
-        const exportDeckEntries = exportOptions?.manual34 ? [[onlyDeckId,exportOptions.manual34.deck]] : exportOptions?.state31 ? Object.entries(exportOptions.state31.data.decks) : onlyDeckId && ankiIsStarDeck(onlyDeckId)
+        const exportDeckEntries = exportOptions?.state31 ? Object.entries(exportOptions.state31.data.decks) : onlyDeckId && ankiIsStarDeck(onlyDeckId)
           ? ankiStarExportGroupedDecks()
           : onlyDeckId
             ? Object.entries(appState.decks).filter(([id]) => id === onlyDeckId)
@@ -3834,8 +3818,8 @@ function promptCreateDeck() {
             sourceIdentity: {
               originalFile: String(deck.sourceFileName||''),
               journalSource: String(deck.ankiJournalSource||deck.sourceFileName||deck.name||''),
-              journalKey: exportOptions?.manual34?.key||null,
-              checkpoint: exportOptions?.manual34 ? {seen:exportOptions.manual34.seen} : null
+              journalKey: null,
+              checkpoint: null
             },
             lastIndex: Number(deck.lastIndex) || 0,
             lastCardId: deck.lastCardId || null,
@@ -3878,15 +3862,7 @@ function promptCreateDeck() {
         }
 
         if(exportOptions?.state31)zip.file('ankisync-v31.json',JSON.stringify(exportOptions.state31),{compression:'DEFLATE'});
-        if(exportOptions?.manual34){
-          const {key,receipts,seen}=exportOptions.manual34;
-          zip.file('ankisync-manual34.json',JSON.stringify({key,receipts,seen,version:1,publisher:Manual34.publisher,
-            revision:crypto.randomUUID(), updatedAt:portableProgress.exportedAt,
-            serial:(exportOptions.manual34.previousSerial||0)+1,
-            parent:exportOptions.manual34.parent||null}));
-          await AnkiSyncCompact.compact(zip);
-        }
-        const content = await zip.generateAsync({ type: "blob",compression:exportOptions?.manual34?'DEFLATE':'STORE',compressionOptions:{level:1} });
+        const content = await zip.generateAsync({ type: "blob",compression:'STORE',compressionOptions:{level:1} });
 
         if(content.size<100)throw new Error('Generated .apkg is empty.');
         const checkedZip=await ankiValidateZipBlob(content);
@@ -5415,7 +5391,7 @@ async function startStudy(deckId, practiceAll = false) {
     function checkPasteVisibility() {
       if (!appState.clipboardCard) {
         try {
-          const storedClip = localStorage.getItem('V34-Web:' + 'anki_shared_clipboard');
+          const storedClip = window.storage37.getItem(window.prefix37+':' + 'anki_shared_clipboard');
           if (storedClip) appState.clipboardCard = JSON.parse(storedClip);
         } catch(e) {}
       }
@@ -5479,7 +5455,7 @@ async function startStudy(deckId, practiceAll = false) {
           cards: cards.map(card => ankiCopyCardData(card, false))
         };
         appState.clipboardCard = null; 
-        try { localStorage.removeItem('V34-Web:' + 'anki_shared_clipboard'); } catch (_) {}
+        try { window.storage37.removeItem(window.prefix37+':' + 'anki_shared_clipboard'); } catch (_) {}
         checkPasteVisibility();
         showToast(`${cards.length} card${cards.length === 1 ? '' : 's'} copied. Open the destination deck and press Paste.`);
         return cards.length;
@@ -5579,7 +5555,7 @@ async function startStudy(deckId, practiceAll = false) {
       ankiCardBatchClipboard = null;
       const clipboardPayload = ankiCopyCardData(card, false);
       appState.clipboardCard = clipboardPayload;
-      try { localStorage.setItem('V34-Web:' + 'anki_shared_clipboard',JSON.stringify(clipboardPayload)); }
+      try { window.storage37.setItem(window.prefix37+':' + 'anki_shared_clipboard',JSON.stringify(clipboardPayload)); }
       catch(e) { console.warn('Single-card clipboard not persisted; in-page copy still works:',e); }
       checkPasteVisibility();
       showToast('Card copied to clipboard!');
@@ -5594,7 +5570,7 @@ async function startStudy(deckId, practiceAll = false) {
       if (!Array.isArray(copied) || !copied.length) {
         if(!appState.clipboardCard) {
           try {
-            const storedClip=localStorage.getItem('V34-Web:' + 'anki_shared_clipboard');
+            const storedClip=window.storage37.getItem(window.prefix37+':' + 'anki_shared_clipboard');
             if(storedClip) appState.clipboardCard=JSON.parse(storedClip);
           } catch (_) {}
         }
@@ -8684,7 +8660,7 @@ function saveCardEdits() {
       body.classList.toggle('light-mode');
 
       const isLight = body.classList.contains('light-mode');
-      try {localStorage.setItem('V34-Web:' + 'anki_theme', isLight ? 'light' : 'dark');}catch(e){}
+      try {window.storage37.setItem(window.prefix37+':' + 'anki_theme', isLight ? 'light' : 'dark');}catch(e){}
 
       if (isLight) {
         themeIcon.className = "fa-solid fa-moon";
@@ -8697,7 +8673,7 @@ function saveCardEdits() {
 
     window.addEventListener('DOMContentLoaded', () => {
       let savedTheme='';
-      try {savedTheme=localStorage.getItem('V34-Web:' + 'anki_theme')||'';} catch(e) {}
+      try {savedTheme=window.storage37.getItem(window.prefix37+':' + 'anki_theme')||'';} catch(e) {}
       if (savedTheme === 'light') {
         document.body.classList.add('light-mode');
         const themeIcon = document.getElementById('themeIcon');
@@ -8858,8 +8834,8 @@ return {hash,sameCards:(a,b)=>hash(a)===hash(b)};});</script>
 
 const ankiUXOrderKey='AnkiSync.deck-tile-order.v1';
 const ankiUXViewKey='AnkiSync.ungraded-views.v1';
-function ankiUXRead(key,fallback){try{return JSON.parse(localStorage.getItem('V34-Web:' + key)||'null')??fallback;}catch(_){return fallback;}}
-function ankiUXWrite(key,value){try{localStorage.setItem('V34-Web:' + key,JSON.stringify(value));return true;}catch(_){return false;}}
+function ankiUXRead(key,fallback){try{return JSON.parse(window.storage37.getItem(window.prefix37+':' + key)||'null')??fallback;}catch(_){return fallback;}}
+function ankiUXWrite(key,value){try{window.storage37.setItem(window.prefix37+':' + key,JSON.stringify(value));return true;}catch(_){return false;}}
 function ankiUXDeckOrder(){
  const ids=Object.keys(appState.decks||{}),raw=ankiUXRead(ankiUXOrderKey,[]),known=Array.isArray(raw)?raw.filter(x=>typeof x==='string'&&ids.includes(x)):[];
  const base=ids.slice().sort((a,b)=>Number(ankiIsStarDeck(b))-Number(ankiIsStarDeck(a)));
@@ -9152,8 +9128,7 @@ return {validate,list,check,h,keyOK,dev,vector,covers,validCards,merge,diff,fing
 // Checkpoint resides inside the original APKG. Immutable changes are the only
 // files V34 creates in AnkiSync-Changes/<key>. Reading never compacts a deck.
 globalThis.Manual34=(()=>{
-const publisher=window.AnkiNative&&/^[0-9a-f-]{36}$/i.test(window.ankiPublisher35)?window.ankiPublisher35:null;
-const canUpdate=base=>!!publisher&&(!base?.publisher||base.publisher===publisher);
+
 const J=Journal33,{check,covers}=J;
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const digest=async blob=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('');
@@ -9226,39 +9201,7 @@ async function load(link,parse,force=false){
   return link.last={cards,seen,title,names,clean,receipts,baseline:a.key,baseHash:a.hash,previousSerial:a.serial,
     count:names.filter(n=>!eventAt(a.seen,n)).length,held:names.length-clean.length};
 }
-async function update(link,parse,build,guard){
-  check(publisher&&typeof link.file.replace==='function'&&typeof link.dir.removeVerified==='function','Only the designated iPhone can update the archive.');
-  const r=await load(link,parse,true),a=link.base;
-  check(canUpdate(a),'Another iPhone owns this archive. No changes written.');
-  guard(r);
-  check(r.cards.length,'An empty deck cannot replace the original.');
-  let hash=a.hash;
-  if(r.count||r.clean.some(n=>!a.receipts?.[n])){
-    const blob=await build(r);
-    const test=await parse(blob,link.name);
-    check(test.publisher===publisher&&test.key===a.key&&sameCards(test.cards,r.cards)&&same(test.seen,r.seen)&&same(test.receipts,r.receipts),'Built deck differs from the merged cards. Original retained.');
-    hash=await digest(blob);
-    check(same(r.names,await J.list(link.dir)),'New updates arrived. Retry Update .apkg.');
-    guard(r);
-    if(link.backup)await link.backup(a.hash);
-    guard(r);
-    await link.file.replace(blob,a.hash);
-  }
-  link.last=null;
-  const verified=await readBase(link,parse,true);
-  check(verified.hash===hash&&sameCards(verified.cards,r.cards)&&covers(verified.seen,r.seen),'Original did not pass readback. Updates retained.');
-  for(const n of r.clean){
-    guard(r);
-    check(verified.receipts?.[n]===r.receipts[n]&&await sha(await J.read(link.dir,n))===r.receipts[n],'Update changed. Cleanup paused.');
-    const f=await link.file.getFile();
-    check(signature(f)===link.stamp,'Original changed during cleanup. Remaining updates retained.');
-    await link.dir.removeVerified(n,r.receipts[n],hash);
-
-  }
-  const left=await J.list(link.dir);
-  return {written:hash!==a.hash,removed:r.clean.length,left:left.length,held:r.held};
-}
-return {load,readBase,update,digest,sha,publisher,canUpdate};
+return {load,readBase,digest,sha};
 })();
 
 globalThis.Dropbox36=(()=>{
@@ -9299,25 +9242,117 @@ globalThis.Dropbox36=(()=>{
      document.body.append(box);box.showModal();
    });
  }
- async function login(){
-   if(session)return;
-   const key=prompt('Enter the public App key from your Dropbox App Folder app. Never enter an app secret.',localStorage.getItem('dbx36-key')||'')?.trim();
-   check(key&&/^[a-zA-Z0-9_-]{5,80}$/.test(key),'A Dropbox app key is required.');
+ const native=window.AnkiNative, $=id=>document.getElementById(id);
+ const redirect=native||location.protocol==='file:'?'https://scorpion645.github.io/AnkiSync-V26-web/dropbox37/return.html':new URL('return.html',location.href).href;
+ const parse=s=>JSON.parse(s||'null');
+ async function vault(value){
+   if(native)return parse(await native.secure37(value===undefined?'read':value===null?'delete':'write',value?JSON.stringify(value):''));
+   const db=await new Promise((ok,no)=>{
+     const req=indexedDB.open('AnkiSync37-Login',1);
+     req.onupgradeneeded=()=>req.result.createObjectStore('login');
+     req.onsuccess=()=>ok(req.result);req.onerror=()=>no(req.error);
+   });
+   try{
+     let obj;
+     if(value){
+       const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+       const iv=crypto.getRandomValues(new Uint8Array(12));
+       const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(value)));obj={iv,data,key};
+     }
+     const saved=await new Promise((ok,no)=>{
+       const t=db.transaction('login',value===undefined?'readonly':'readwrite'),os=t.objectStore('login');
+       const req=value===undefined?os.get('dropbox'):value===null?os.delete('dropbox'):os.put(obj,'dropbox');
+       t.oncomplete=()=>ok(req.result);t.onabort=()=>no(t.error);
+     });
+     if(value===undefined&&saved)return parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:saved.iv},saved.key,saved.data)));
+   }finally{db.close()}
+ }
+ async function activate(p,r){
+   check(p&&p.state===r?.state&&Date.now()-p.at<600000,'Sign-in expired. Try again.');
+   check(r.code&&!r.error,'Dropbox sign-in cancelled.');
+   const data=await token({client_id:p.key,grant_type:'authorization_code',code:r.code,code_verifier:p.verifier,...(p.redirect?{redirect_uri:p.redirect}:{})});
+   check(data.access_token&&data.account_id,'No Dropbox account returned.');
+   const info={key:p.key,id:p.key+'/'+data.account_id,refresh:data.refresh_token};
+   if(p.personal){
+     check(info.refresh,'Dropbox did not authorize remembered sign-in. Try again.');
+     await vault(info);
+   }
+   session={...info,access:data.access_token,until:Date.now()+1000*(data.expires_in-90)};
+   return p.personal;
+ }
+ async function begin(manual){
+   const key=$('key37').value.trim();
+   check(/^[a-zA-Z0-9_-]{5,80}$/.test(key),'Check the public app key.');
    const verifier=url64(crypto.getRandomValues(new Uint8Array(48)));
    const challenge=url64(await crypto.subtle.digest('SHA-256',enc.encode(verifier)));
-   const code=await authorize('https://www.dropbox.com/oauth2/authorize?'+new URLSearchParams({client_id:key,response_type:'code',code_challenge:challenge,code_challenge_method:'S256',token_access_type:'offline',scope:'files.metadata.read files.content.read files.content.write'}));
-   const data=await token({code,grant_type:'authorization_code',client_id:key,code_verifier:verifier});
-   check(data.access_token&&data.account_id,'Dropbox did not return an account.');
-   localStorage.setItem('dbx36-key',key);
-   session={key,id:key+'/'+data.account_id,access:data.access_token,refresh:data.refresh_token,until:Date.now()+1000*(data.expires_in-90)};
+   const state=(native?'ios.':'web.')+url64(crypto.getRandomValues(new Uint8Array(32)));
+   const personal=$('personal37').checked;
+   const p={key,personal,state,verifier,at:Date.now(),redirect:manual?null:redirect};
+   const url='https://www.dropbox.com/oauth2/authorize?'+new URLSearchParams({client_id:key,response_type:'code',state,code_challenge:challenge,code_challenge_method:'S256',token_access_type:'offline',scope:'files.metadata.read files.content.read files.content.write',...(manual?{}:{redirect_uri:redirect})});
+   if(manual)return activate(p,{code:await authorize(url),state});
+   if(native){
+     const r=new URL(await native.signIn37(url));
+     check(r.protocol==='ankisync37:'&&r.hostname==='oauth'&&r.pathname==='/finish','Unexpected callback.');
+     return activate(p,Object.fromEntries(r.searchParams));
+   }
+   sessionStorage.setItem('as37.pending',JSON.stringify(p));location.assign(url);
+   return new Promise(()=>{});
+ }
+ async function refresh(s){
+   check(s.refresh,'Session ended. Sign out and reconnect.');
+   if(!s.refreshing)s.refreshing=token({client_id:s.key,grant_type:'refresh_token',refresh_token:s.refresh}).then(d=>{
+     check(d.access_token,'Dropbox renewal failed.');s.access=d.access_token;s.until=Date.now()+1000*(d.expires_in-90);
+   }).finally(()=>delete s.refreshing);
+   await s.refreshing;
+ }
+ async function start(){
+   return new Promise(resolve=>{
+     const note=$('notice37'),remember=$('personal37'),gate=$('gate37');
+     const under=Array.from(document.body?.children||[]).filter(n=>n!==gate&&['MAIN','HEADER','SECTION','FOOTER'].includes(n.tagName));under.forEach(n=>n.inert=true);
+     const fileMode=!native&&location.protocol==='file:';
+     const buttons=['go37','manual37','local37','forget37'].map($);
+     const lock=on=>buttons.forEach(b=>b.disabled=on);
+     const finish=async personal=>{
+       window.shared37=!personal;
+       if(personal)window.prefix37='AS37-'+(await Manual34.sha(session.id)).slice(0,24);
+       under.forEach(n=>n.inert=false);gate.hidden=true;resolve();
+     };
+     const run=async work=>{
+       lock(true);note.textContent='Checking Dropbox…';
+       try{await work()}catch(e){note.textContent=(e.message||String(e))+' Check Connection settings for other sign-in options.'}
+       finally{lock(false)}
+     };
+     remember.onchange=()=>{$('privacy37').textContent=remember.checked?'Personal device · Keeps your login and local deck cache.':'Shared computer · Decks stay in memory for this tab. Sign out when finished.'};
+     $('go37').onclick=()=>run(async()=>finish(await begin(fileMode)));
+     $('manual37').onclick=()=>run(async()=>finish(await begin(true)));
+     $('local37').onclick=()=>finish(false);
+     $('forget37').onclick=()=>run(async()=>{await vault(null);note.textContent='Saved sign-in cleared.'});
+     if(native){remember.checked=true;remember.onchange()}
+     if(fileMode)$('go37').textContent='Connect using a one-time code';
+     run(async()=>{
+       if(!native){
+         const result=parse(sessionStorage.getItem('as37.result')),pending=parse(sessionStorage.getItem('as37.pending'));
+         sessionStorage.removeItem('as37.result');sessionStorage.removeItem('as37.pending');
+         if(result)return finish(await activate(pending,result));
+       }
+       const saved=await vault().catch(()=>null);
+       if(saved?.refresh){await refresh(saved);session=saved;return finish(true)}
+       note.textContent=fileMode?'Use GitHub Pages for automatic sign-in.':'';
+     });
+   });
+ }
+ async function login(){check(session,'Return to the sign-in page to connect Dropbox.')}
+ async function logout(){
+   const s=session;
+   if(s&&!window.shared37)await vault(null);
+   session=null;stopWatch();
+   if(s?.access)await Promise.race([request(api+'2/auth/token/revoke',{Authorization:'Bearer '+s.access},undefined).catch(()=>{}),new Promise(done=>setTimeout(done,2200))]);
  }
  async function call(route,arg,body){
    const s=session;check(s,'Connect Dropbox first.');
    check(Date.now()>=waitUntil,'Dropbox rate limit. Waiting to retry.');
-   if(Date.now()>s.until&&s.refresh){
-     const data=await token({client_id:s.key,grant_type:'refresh_token',refresh_token:s.refresh});
-     s.access=data.access_token;s.until=Date.now()+1000*(data.expires_in-90);
-   }
+   if(Date.now()>s.until)await refresh(s);
+   check(session===s,'Session ended.');
    const h={Authorization:'Bearer '+s.access};
    if(route==='download'||body!==undefined){
      h['Dropbox-API-Arg']=ascii(arg);
@@ -9349,7 +9384,7 @@ globalThis.Dropbox36=(()=>{
  function open(item){
    const {path,id,name,account}=item;
    check(session&&session.id===account&&path==='/'+name&&/^\/[^/]+\.apkg$/i.test(path),'Check the Dropbox account and deck path.');
-   const owner=session;
+   const owner=session;let folderReady=false;
    const active=()=>check(session===owner,'Reconnect Dropbox.');
    let saved,revision;
    const metadata=async()=>{active();const m=await call('get_metadata',{path});check(m.id===id&&m.rev,'Dropbox file was replaced. Reconnect after comparing copies.');return m};
@@ -9361,13 +9396,6 @@ globalThis.Dropbox36=(()=>{
      saved=new File([data],name,{lastModified:Date.parse(meta.server_modified)});revision=m.rev;
      Object.defineProperty(saved,'dropboxRevision',{value:revision});return saved;
    }};
-   if(Manual34.publisher)file.replace=async(blob,expected)=>{
-     active();check(saved&&await Manual34.digest(saved)===expected,'Source changed. Retry.');
-     const rev=revision;
-     check((await metadata()).rev===rev,'Dropbox revision changed. Retry.');
-     const result=await upload({path,mode:{'.tag':'update',update:rev},autorename:false,strict_conflict:true,mute:true},blob);
-     saved=null;check(result.id===id&&result.rev,'Dropbox replacement unconfirmed. Updates retained.');
-   };
    function link(key){
      check(Journal33.keyOK(key),'Invalid deck ID.');
      const folder='/AnkiSync-Changes/'+key;
@@ -9379,30 +9407,66 @@ globalThis.Dropbox36=(()=>{
      const dir={
        async *keys(){
          active();let list;
-         try{list=await entries(folder)}catch(e){if(e.missing)return;throw e}
+         try{list=await entries(folder);folderReady=true}catch(e){if(e.missing){folderReady=false;return}throw e}
          for(const e of list)yield e.name;
        },
        async getFileHandle(n){return {getFile:async()=>(await download(n)).data}},
        async publish(n,text){
          active();check(event(n),'Invalid update.');
-         for(const path of ['/AnkiSync-Changes',folder]){
+         if(!folderReady)for(const path of ['/AnkiSync-Changes',folder]){
            try{await call('create_folder_v2',{path,autorename:false})}catch(e){if(!e.conflict)throw e}
          }
          try{await upload({path:folder+'/'+n,mode:'add',autorename:false,strict_conflict:true,mute:true},new Blob([text]))}
          catch(e){if(!e.conflict||await (await download(n)).data.text()!==text)throw e}
        }
      };
-     if(Manual34.publisher)dir.removeVerified=async(n,expected,hash)=>{
-       check(event(n)&&saved&&await Manual34.digest(saved)===hash,'Original unverified. Keeping changes.');
-       const {meta,data}=await download(n);
-       check(meta.rev&&await Manual34.digest(data)===expected&&(await metadata()).rev===revision,'Dropbox changed. Cleanup stopped.');
-       await call('delete_v2',{path:folder+'/'+n,parent_rev:meta.rev});
-     };
      return {path,name,key,dir,file,account,id};
    }
    return {file,link};
  }
- return {decks,open,connected:()=>!!session,logout:()=>{session=null}};
+ let watchID=0,abortWatch;
+ function stopWatch(){watchID++;abortWatch?.abort()}
+ async function watch(wake,report){
+   stopWatch();const num=watchID,owner=session;
+   let cursor,errors=0;
+   const active=()=>session===owner&&owner&&num===watchID;
+   const pause=ms=>new Promise(ok=>setTimeout(ok,ms));
+   while(active()){
+     if(document.hidden){await pause(1500);continue}
+     try{
+       if(!cursor){
+         const res=await call('list_folder/get_latest_cursor',{path:'',recursive:true,include_deleted:true});
+         check(res.cursor,'No Dropbox cursor');cursor=res.cursor;
+         if(!active())break;
+         wake();
+       }
+       if(!active())break;
+       report('Watching Dropbox');
+       const control=abortWatch=new AbortController();
+       const timer=setTimeout(()=>control.abort(),95000);let wait;
+       try{
+         const response=await transport('https://notify.dropboxapi.com/2/files/list_folder/longpoll',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:control.signal,body:JSON.stringify({cursor,timeout:45})});
+         if(response.status===429)waitUntil=Date.now()+1000*(Number(response.headers.get('Retry-After'))||60);
+         check(response.ok,'Dropbox notifications unavailable');wait=await response.json();
+       }finally{clearTimeout(timer)}
+       if(!active())break;
+       if(wait.changes){
+         let page;
+         do{
+           page=await call('list_folder/continue',{cursor});cursor=page.cursor;
+         }while(active()&&page.has_more);
+         if(active())wake();
+       }
+       errors=0;
+       await pause(Math.max(400,1000*(Number(wait.backoff)||0)));
+     }catch(e){
+       if(!active())break;
+       cursor=null;report('Timed checks · retrying live updates');
+       await pause(Math.max(waitUntil-Date.now(),Math.min(60000,3000*2**Math.min(5,errors++))));
+     }
+   }
+ }
+ return {decks,open,connected:()=>!!session,logout,start,watch,stopWatch};
 })();
 
 window.F31=(()=>{
@@ -9414,11 +9478,8 @@ window.F31=(()=>{
   const studying=()=>!$('view-study').classList.contains('hidden')||!$('view-create').classList.contains('hidden');
   function status(text,error=false){
     $('status31').textContent=text;$('status31').dataset.error=String(error);
-    const ids=Object.keys(state()).filter(deck),select=$('deck32');
-    if(!ids.includes(active))active=ids[0]||'';
-    select.replaceChildren(...ids.map(id=>new Option(deck(id).name,id)));select.hidden=ids.length<2;select.value=active;
-    $('leave31').hidden=!links.has(active);$('merge31').hidden=!links.has(active)||!Manual34.canUpdate(links.get(active)?.base);
-    $('folder31').hidden=false;$('folder31').textContent=Dropbox36.connected()?'Open Dropbox deck':'Connect Dropbox';$('logout36').hidden=!Dropbox36.connected();
+    if(!links.has(active))active=links.keys().next().value||'';
+    $('folder31').hidden=!Dropbox36.connected();$('folder31').textContent=Dropbox36.connected()?'Open Dropbox deck':'Connect Dropbox';$('logout36').hidden=false;$('logout36').textContent=Dropbox36.connected()?'Sign out':'Back to sign-in';
   }
   function tell(id,msg,err=false){
     messages.set(id,msg);if(active===id||err)status((deck(id)?.name||'Deck')+' · '+msg,err);
@@ -9467,8 +9528,8 @@ window.F31=(()=>{
   function changed(){
     if(!ready||saving)return;
     generation++;
-    for(const id of Object.keys(state()))if(deck(id))dirty.add(id);
-    clearTimeout(timer);timer=setTimeout(all,800);
+    for(const id of links.keys())if(deck(id))dirty.add(id);
+    clearTimeout(timer);timer=setTimeout(all,350);
   }
   function first(id){
     appState.selectedCategory='ALL';
@@ -9515,64 +9576,23 @@ window.F31=(()=>{
     status(a.cards.length+' cards · '+reason+(a.web?' · V32 web changes are separate':''));
   }
   const M=Manual34,native=window.AnkiNative;
-  async function saveRollback(link,hash){
-
-    check(idbDB,'Local backup storage unavailable. Original retained.');
-    const file=await link.file.getFile();
-    const blob=new Blob([await file.arrayBuffer()]);
-    check(await M.digest(blob)===hash,'Original changed while saving recovery copy.');
-    const key='rollback34:'+link.key;
-    await new Promise((resolve,reject)=>{
-      const tx=idbDB.transaction('state','readwrite');
-      tx.oncomplete=resolve;
-      tx.onabort=tx.onerror=()=>reject(Error('Local backup failed. Free space and retry.'));
-      tx.objectStore('state').put(blob,key);
-    });
-    const copy=await rollback(link.key);
-    check(copy&&await M.digest(copy)===hash,'Recovery verification failed. Original retained.');
-  }
-  function rollback(key){
-    return new Promise((resolve,reject)=>{
-      const req=idbDB.transaction('state','readonly').objectStore('state').get('rollback34:'+key);
-      req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
-    });
-  }
-  async function downloadRollback(id){
-    const blob=await rollback(state()[id].key);
-    check(blob,'No recovery copy saved for this device yet.');
-    if(native)return native.exportApkg(blob,'Before-update-'+Date.now()+'.apkg');
-    const a=document.createElement('a');a.href=URL.createObjectURL(blob);
-    a.download='Before-update-'+Date.now()+'.apkg';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
-  }
-  async function previousLibrary(){
-    const old=await new Promise((resolve,reject)=>{
-      const req=indexedDB.open(native?'AnkiSyncDB':'AnkiSyncDB-V33-Web');
-      req.onupgradeneeded=()=>req.transaction.abort();
-      req.onerror=()=>resolve(null);
-      req.onsuccess=()=>{
-        const db=req.result;
-        try{
-          const q=db.transaction('state','readonly').objectStore('state').get('app_state');
-          q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
-        }catch(e){reject(e)}finally{db.close()}
-      };
-    });
-    if(!old)return null;
-    const data=await ankiDecodeStoredState(old);
-    return ankiValidStoredState(data)?data:null;
-  }
-  async function recoverPrevious(){
-    const data=await previousLibrary();
-    check(data,'No earlier library found in this browser or app. Use an exported backup.');
-    const choice=await choose('Open a separate local copy',Object.values(data.decks).filter(d=>d.cards.length).map(d=>({kind:'file',label:d.name+' · '+d.cards.length+' cards',d})));
-    const d=choice.d;J.validCards(d.cards);
-    await local({...d,title:d.name+' · Recovery',name:d.sourceFileName||d.name+'.apkg'},'Recovery copy · Local only');
-  }
-  async function connect(){
+  async function connect(resume=false){
     const files=await Dropbox36.decks();
+    if(resume&&files.length>1){
+      let found=false;
+      for(const id of Object.keys(state())){
+        const saved=await remembered(id);
+        const match=files.find(f=>saved&&f.id===saved.id&&f.account===saved.account&&f.path===saved.path);
+        if(match){await openItem(match);found=true}
+      }
+      if(found)return;
+    }
     status('Dropbox connected');
     check(files.length,'Copy the original .apkg into Dropbox → Apps → your app folder, then open a Dropbox deck.');
     const item=files.length===1?files[0]:await choose('Choose a Dropbox original',files);
+    await openItem(item);
+  }
+  async function openItem(item){
     status('Reading '+item.name+'…');
     const opened=Dropbox36.open(item),file=opened.file;
     const initial={name:item.name,file};
@@ -9583,7 +9603,7 @@ window.F31=(()=>{
       const previous=links.get(id);
       check(previous.path===item.path&&previous.id===item.id&&previous.account===item.account,'Already linked to a different Dropbox file. Disconnect it first.');
     }
-    const link=opened.link(a.key);link.backup=hash=>saveRollback(link,hash);
+    const link=opened.link(a.key);
     if(state()[id]?.floor){
       initial.floor=state()[id].floor;
       const known=initial.floor;
@@ -9592,14 +9612,6 @@ window.F31=(()=>{
     Object.assign(link,initial);
     const remote=await M.load(link,archive);
     if(!deck(id)){
-      const previous=await previousLibrary();
-      for(const prior of Object.values(previous?.decks||{})){
-        const history=prior.ankiJournal||previous.journal33?.[prior.id];
-        if(history?.key!==a.key)continue;
-        check(!history.pendingEvent&&!history.pending&&(!J.vector(history.seen)||J.covers(remote.seen,history.seen)),'Earlier app has outstanding changes. Recover the earlier copy before switching.');
-        if(J.vector(history.seen)&&J.covers(history.seen,remote.seen))
-          check(!J.diff(J.fingerprints(prior.cards),remote.cards).length,'Earlier local cards differ. Use Recover previous to check them first.');
-      }
       const current=appState.decks[id]={id,name:remote.title||a.title,category:a.category,
         cards:structuredClone(remote.cards),sourceFileName:item.name,ankiPortableJournalKey:a.key,lastIndex:0,lastCardId:a.lastCardId};
       current.lastIndex=Math.max(0,current.cards.findIndex(c=>c.id===a.lastCardId));
@@ -9622,30 +9634,12 @@ window.F31=(()=>{
   }
   function syncLabel(link){
     if(!link.base)return 'Waiting for archive';
-    return archiveLabel(link.base)+(M.canUpdate(link.base)?' · Update here':M.publisher?' · Assigned to another iPhone':' · Update on iPhone')+' · Dropbox checked';
+    return archiveLabel(link.base)+' · Dropbox checked';
   }
-  async function checkArchive(id,compare=false){
-    if(busy){status('Another check is running. Try again shortly.');return}
+  function checkArchive(id){
     const link=links.get(id);if(!link)return;
-    active=id;
-    let other='';
-    if(compare){
-      other=prompt('Enter the 12-character archive code shown on your other device. This compares saved archives only.');
-      if(other===null)return;
-      other=other.trim().replace(/[- ]/g,'').toUpperCase();
-      if(!/^[0-9A-F]{12}$/.test(other)){status('Enter the 12 letters and digits after Archive.',true);return}
-    }
-    return run(async()=>{
-      tell(id,'Reading the original file again…');
-      link.recheck=0;link.last=null;dirty.add(id);
-      await syncOne(id);
-      if(other){
-        const match=other===link.base.hash.slice(0,12).toUpperCase();
-        const message=match?'Archive codes match. Pending edits are separate.':'Different archive codes. Keep both files and check the Dropbox folder before updating.';
-        tell(id,message+' '+messages.get(id),!match);
-        alert(message);
-      }
-    });
+    active=id;link.recheck=0;link.last=null;dirty.add(id);
+    return run(()=>syncOne(id));
   }
   async function rememberFloor(id,link){
     const s=state()[id],base=link.base;
@@ -9653,31 +9647,6 @@ window.F31=(()=>{
     const floor={hash:base.hash,seen:base.seen,serial:base.serial,revision:base.revision};
     s.floor=floor;link.floor=floor;
     await persist();
-  }
-  async function incorporate(id){
-    check(M.canUpdate(links.get(id)?.base),'Use the designated iPhone to update this archive.');
-    const link=links.get(id),d=deck(id);
-    check(link&&d,'Connect the original deck folder first.');
-    check(!studying(),'Return to Decks before updating.');
-    if(!confirm('Update '+link.name+' with available changes and remove only verified update files? Check your latest edits here first. The first rewrite assigns this archive to this iPhone.'))return;
-    tell(id,'Checking changes…');
-    link.recheck=0;link.last=null;dirty.add(id);await refresh(id);
-    const g=generation;
-    let checked=null;
-    const guard=r=>{check(!studying()&&g===generation&&deck(id)===d&&!state()[id].pending&&J.covers(state()[id].seen,r.seen)&&J.covers(r.seen,state()[id].seen)&&(checked===r||!J.diff(J.fingerprints(r.cards),d.cards).length),'Changes arrived during update. Retry from Decks.');checked=r};
-    tell(id,'Verifying '+link.name+'…');
-    const outcome=await M.update(link,archive,async r=>{
-      const copy={...d,cards:r.cards,sourceFileName:link.name,lastCardId:d.cards[d.lastIndex]?.id||null};
-      const out=await saveAllDecksToFile(id,{buildOnly:true,exportFilename:link.name,manual34:{key:link.key,seen:r.seen,receipts:r.receipts,deck:copy,parent:r.baseHash,previousSerial:link.base.serial}});
-      return out.blob;
-    },guard);
-    cache.delete(id);
-    await rememberFloor(id,link);
-    tell(id,(outcome.written?'Updated ':'No rewrite needed · Verified ')+link.name+' · '+d.cards.length+(d.cards.length===1?' card · ':' cards · ')+outcome.removed+(outcome.removed===1?' update removed':' updates removed')+(outcome.left?' · '+outcome.left+' unverified or new files retained':' · No updates left locally')+' · '+syncLabel(link));
-  }
-  function manual(id){
-    if(busy){status('Still checking changes. Try Update again in a moment.');return}
-    active=id;return run(async()=>{try{await incorporate(id)}catch(e){tell(id,e.message,true);throw e}});
   }
   async function refresh(id){
     const link=links.get(id),dir=link?.dir,d=deck(id),s=state()[id];
@@ -9737,7 +9706,10 @@ window.F31=(()=>{
     catch(e){tell(id,e.message,true);throw e}
   }
   function all(){
-    if(!ready||busy||!links.size)return;
+    clearTimeout(timer);
+    if(!ready)return;
+    if(busy){clearTimeout(timer);timer=setTimeout(all,500);return}
+    if(!links.size)return;
     return run(async()=>{
       const errors=[];
       for(const id of links.keys())try{await syncOne(id)}catch(e){errors.push(e.message)}
@@ -9750,46 +9722,52 @@ window.F31=(()=>{
     text.className='text-xs text-slate-400 py-2';
     text.textContent=messages.get(id)||(links.has(id)?'Checking journal…':'Reconnect Dropbox');
     parent.parentElement.before(text);
-    if(links.has(id)){
-      if(M.canUpdate(links.get(id).base)){
-      const button=document.createElement('button');button.className='manual34';button.textContent='Update .apkg';
-      button.onclick=()=>manual(id);parent.parentElement.before(button);
-      }
-      for(const compare of [false,true]){
-        const control=document.createElement('button');control.type='button';
-        control.textContent=compare?'Compare archive codes':'Check archive now';
-        control.className='text-xs text-indigo-300 p-2 underline';
-        control.onclick=()=>checkArchive(id,compare);
-        if(compare)parent.appendChild(control);else parent.parentElement.before(control);
-      }
-      if(M.publisher||!native){
-        const recovery=document.createElement('button');recovery.className='text-xs text-indigo-300 p-2';
-        recovery.textContent='Export pre-update backup';recovery.onclick=()=>run(()=>downloadRollback(id));parent.appendChild(recovery);
-      }
+    if(!links.has(id))return;
+    function action(label,fn){
+      const b=document.createElement('button');b.type='button';b.textContent=label;
+      b.className='text-xs text-indigo-300 p-2 underline';
+      b.onclick=fn;
+      parent.appendChild(b);
     }
+    action('Refresh from Dropbox',()=>checkArchive(id));
+    action('Disconnect',()=>run(async()=>{
+      await syncOne(id);
+      check(!state()[id]?.pending,'Changes waiting. Try again after syncing.');
+      links.delete(id);cache.delete(id);await remembered(id,null);
+      tell(id,'Disconnected · Local copy');renderDecks();
+    }));
   }
   function boot(){
     ready=true;
-    status('Connect Dropbox to share changes. Only the iPhone app can update the original .apkg.');
-    $('logout36').onclick=()=>run(async()=>{
-      links.clear();cache.clear();messages.clear();Dropbox36.logout();
-      status('Signed out of Dropbox · Local decks retained');renderDecks();
+    status('Connect Dropbox to share changes. Study here. Use AnkiSync Web to update the original deck.');
+    $('logout36').onclick=()=>busy?status('Finishing a check. Please tap Sign out again in a moment.'):run(async()=>{
+      if(links.size){
+        try{for(const id of links.keys())await syncOne(id)}
+        catch(e){if(!confirm('Sync incomplete. Export a backup before leaving. Sign out anyway and discard any unsaved session edits?'))throw e}
+      }
+      if(window.shared37&&Object.keys(appState.decks).some(id=>!links.has(id)&&appState.decks[id]?.cards?.length)&&!confirm('Local or disconnected decks will disappear. Sign out anyway?'))return;
+      await Dropbox36.logout();
+      ready=false;links.clear();cache.clear();messages.clear();
+      document.body.replaceChildren();location.reload();
     });
     $('open31').onclick=()=>$('files31').click();
     $('files31').onchange=e=>{
       const f=e.target.files[0];e.target.value='';
       if(f)run(async()=>{status('Reading '+f.name+'…');await local(await archive(f,f.name))});
     };
-    $('recover34').onclick=()=>run(recoverPrevious);
-    $('folder31').onclick=()=>run(connect);
-    $('deck32').onchange=e=>{active=e.target.value;status(messages.get(active)||'Reconnect Dropbox')};
-    $('merge31').onclick=()=>manual(active);
-    $('leave31').onclick=()=>run(async()=>{
-      const id=active;links.delete(id);cache.delete(id);
-      await remembered(id,null);tell(id,'Disconnected · Local changes kept');renderDecks();
-    });
+
+    $('folder31').onclick=()=>run(()=>connect());
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)for(const link of links.values())link.recheck=0;clearTimeout(timer);all()});
-    setInterval(()=>{if(!document.hidden)all()},15000);
+    let live=false;
+    const report=msg=>{live=msg==='Watching Dropbox';$('signal37').textContent=(window.shared37?'Shared · ':'Personal · ')+msg};
+    if(Dropbox36.connected()){
+      report('Connecting…');
+      Dropbox36.watch(all,report);
+      run(()=>connect(true));
+    }else status('Local session · Export before closing.');
+    let last=Date.now();
+    setInterval(()=>{if(!document.hidden&&(!live||Date.now()-last>=60000)){last=Date.now();all()}},15000);
+    window.addEventListener('beforeunload',e=>{if(ready&&window.shared37&&(busy||dirty.size||Object.keys(appState.decks).some(id=>!links.has(id)&&appState.decks[id]?.cards?.length))){e.preventDefault();e.returnValue=''}});
   }
   function forget(id){
     if(!state()[id])return;
