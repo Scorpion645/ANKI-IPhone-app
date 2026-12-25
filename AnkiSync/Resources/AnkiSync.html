@@ -8,7 +8,7 @@ window.shared37=true;window.prefix37='AS37-volatile';
 window.storage37={getItem:()=>null,setItem(){},removeItem(){}};
 addEventListener('pageshow',event=>{if(event.persisted)location.reload()});
 </script>
-<meta name="ankisync-ui-revision" content="38"><meta name="theme-color" content="#10182c">
+<meta name="ankisync-ui-revision" content="38.1"><meta name="theme-color" content="#10182c">
 <script>window.AnkiIndependentMode=()=>true;</script>
 <script id="ankisync-ios-native-file-bridge">
 /* Native-only extension. It does not modify card formatting or review logic. */
@@ -69,7 +69,7 @@ addEventListener('pageshow',event=>{if(event.persisted)location.reload()});
 
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
-  <title>AnkiSync v38 — Dropbox</title>
+  <title>AnkiSync v38.1 — Dropbox</title>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
@@ -1476,6 +1476,27 @@ async function expand(zip){
   for(const [n,raw] of restored)zip.file(n,raw);
   zip.remove(NAME);return zip;
 }
+async function compact(zip){
+  if(zip.file(NAME))throw Error('Archive must be expanded before compacting');
+  const assets=[],index=new Map(),entries=[];let total=0,duplicated=0;
+  for(const name of NAMES){
+    const f=zip.file(name);if(!f)return false;
+    const text=await f.async('string'),bytes=enc.encode(text);total+=bytes.length;if(total>LIMIT)return false;
+    const parts=[];let pos=0;
+    for(const m of text.matchAll(uri)){
+      if(m[0].length<1024)continue;
+      parts.push(text.slice(pos,m.index));pos=m.index+m[0].length;
+      let i=index.get(m[0]);if(i===undefined){i=assets.length;index.set(m[0],i);assets.push(m[0]);}else duplicated+=m[0].length;
+      parts.push(i);
+    }
+    parts.push(text.slice(pos));if(parts.length>MAX_ITEMS||assets.length>MAX_ITEMS)return false;
+    entries.push({name,bytes:bytes.length,sha256:await digest(bytes),parts});
+  }
+  if(duplicated<65536)return false;
+  zip.file(NAME,JSON.stringify({format:'AnkiSyncCompactArchive',version:1,assets,entries}));
+  for(const n of NAMES)zip.file(n,stub(n));
+  return true;
+}
 async function checkFile(file){
   const zip=await JSZip.loadAsync(file),isCompact=!!zip.file(NAME);await expand(zip);
   const required=['collection.anki2','ankisync-progress.json',...NAMES];
@@ -1488,7 +1509,7 @@ async function checkFile(file){
   if(new Set(a).size!==count||JSON.stringify(a)!==JSON.stringify(b))throw Error('Card identity mismatch');
   return {isCompact,count,reviewed:snapshot.cards.filter(c=>c.reviewData).length,key:journal.history.manifest.key,events:journal.history.events.length};
 }
-root.AnkiSyncCompact=Object.freeze({NAME,expand,checkFile});
+root.AnkiSyncCompact=Object.freeze({NAME,expand,compact,checkFile});
 root.ankiCompactCheck=()=>{
   const input=document.createElement('input');input.type='file';input.accept='.apkg,.colpkg';
   input.onchange=async()=>{const f=input.files?.[0];if(!f)return;try{const r=await checkFile(f);alert('Read-only archive check passed\n'+(r.isCompact?'Compact v1':'Legacy format')+'\nCards: '+r.count+'\nReviewed: '+r.reviewed+'\nJournal: '+r.key+'\nEvents: '+r.events+'\nNo decks were imported or modified.');}catch(e){alert('Archive check failed: '+e.message+'\nNo decks were modified.');}};input.click();
@@ -1550,8 +1571,8 @@ root.ankiCompactCheck=()=>{
 </style>
 <div id="gate37" role="dialog" aria-label="AnkiSync access" aria-modal="true"><section>
 <svg width="46" height="46" viewBox="0 0 46 46"><rect width="46" height="46" rx="14" fill="#7359ea"/><path d="M9 17 23 10 37 17 23 24Z" fill="white"/><path d="m10 23 13 7 13-7M10 29l13 7 13-7" fill="none" stroke="white" stroke-width="3" stroke-linejoin="round"/></svg>
-<h1>AnkiSync <small>V38 · Dropbox</small></h1>
-<p>Study across devices. Study here. Use AnkiSync Web to update the original deck.</p>
+<h1>AnkiSync <small>V38.1 · Dropbox</small></h1>
+<p>Study across devices. Update the original deck here after your devices finish syncing.</p>
 <label><input type="checkbox" id="personal37"> Remember me on this personal device</label>
 <small id="privacy37">Shared computer · Decks stay in memory for this tab. Sign out when finished.</small>
 <button id="go37" disabled>Continue with Dropbox</button>
@@ -1575,7 +1596,7 @@ root.ankiCompactCheck=()=>{
         <span id="ankisyncDisplayedRevision" class="text-xs font-semibold text-slate-400 whitespace-nowrap" aria-label="AnkiSync interface revision"></span>
         <script id="ankisync-display-revision">
                 const revision = document.querySelector('meta[name="ankisync-ui-revision"]').content;
-                document.getElementById('ankisyncDisplayedRevision').textContent = 'v' + revision + (window.AnkiNative?' iOS · Dropbox':' Web · Dropbox');
+                document.getElementById('ankisyncDisplayedRevision').textContent = 'v' + revision + ' iOS · Dropbox';
               </script>
       </div>
 
@@ -1611,6 +1632,9 @@ body:has(#view-study:not(.hidden)) #tools31{margin:0 0 6px}
 .anki-deck-tools summary{cursor:pointer}
 </style>
 <style>
+.manual34 {background:#087f68;color:white;font-weight:600;border-radius:12px;padding:10px 14px}
+.manual34 {width:100%;font-size:14px;margin:2px 0 12px}
+.manual34:hover {background:#096655}
 #tools31{flex-wrap:wrap}#tools31 output{overflow-wrap:anywhere}
 </style><section id="tools31">
   <output id="status31" role="status" aria-live="polite">Loading library…</output>
@@ -3559,7 +3583,7 @@ function promptCreateDeck() {
       try {
         const buildOnly=!!exportOptions?.buildOnly;
         const forceDownload=!!exportOptions?.forceDownload;
-        const exportDeckEntries = exportOptions?.state31 ? Object.entries(exportOptions.state31.data.decks) : onlyDeckId && ankiIsStarDeck(onlyDeckId)
+        const exportDeckEntries = exportOptions?.manual34 ? [[onlyDeckId,exportOptions.manual34.deck]] : exportOptions?.state31 ? Object.entries(exportOptions.state31.data.decks) : onlyDeckId && ankiIsStarDeck(onlyDeckId)
           ? ankiStarExportGroupedDecks()
           : onlyDeckId
             ? Object.entries(appState.decks).filter(([id]) => id === onlyDeckId)
@@ -3818,8 +3842,8 @@ function promptCreateDeck() {
             sourceIdentity: {
               originalFile: String(deck.sourceFileName||''),
               journalSource: String(deck.ankiJournalSource||deck.sourceFileName||deck.name||''),
-              journalKey: null,
-              checkpoint: null
+              journalKey: exportOptions?.manual34?.key||null,
+              checkpoint: exportOptions?.manual34 ? {seen:exportOptions.manual34.seen} : null
             },
             lastIndex: Number(deck.lastIndex) || 0,
             lastCardId: deck.lastCardId || null,
@@ -3862,7 +3886,15 @@ function promptCreateDeck() {
         }
 
         if(exportOptions?.state31)zip.file('ankisync-v31.json',JSON.stringify(exportOptions.state31),{compression:'DEFLATE'});
-        const content = await zip.generateAsync({ type: "blob",compression:'STORE',compressionOptions:{level:1} });
+        if(exportOptions?.manual34){
+          const {key,receipts,seen}=exportOptions.manual34;
+          zip.file('ankisync-manual34.json',JSON.stringify({key,receipts,seen,version:1,publisher:Manual34.publisher,
+            revision:crypto.randomUUID(), updatedAt:portableProgress.exportedAt,
+            serial:(exportOptions.manual34.previousSerial||0)+1,
+            parent:exportOptions.manual34.parent||null}));
+          await AnkiSyncCompact.compact(zip);
+        }
+        const content = await zip.generateAsync({ type: "blob",compression:exportOptions?.manual34?'DEFLATE':'STORE',compressionOptions:{level:1} });
 
         if(content.size<100)throw new Error('Generated .apkg is empty.');
         const checkedZip=await ankiValidateZipBlob(content);
@@ -9128,7 +9160,7 @@ return {validate,list,check,h,keyOK,dev,vector,covers,validCards,merge,diff,fing
 // Checkpoint resides inside the original APKG. Immutable changes are the only
 // files V34 creates in AnkiSync-Changes/<key>. Reading never compacts a deck.
 globalThis.Manual34=(()=>{
-
+const publisher='web-v38';
 const J=Journal33,{check,covers}=J;
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const digest=async blob=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('');
@@ -9154,7 +9186,7 @@ async function readBase(link,parse,force=false){
     }
     a.hash=hash;link.key=a.key;link.base=a;link.last=null;
   }
-  link.stamp=signature(file);link.recheck=Date.now()+90000;return link.base;
+  link.baseRev=file.dropboxRevision;link.stamp=signature(file);link.recheck=Date.now()+90000;return link.base;
 }
 async function load(link,parse,force=false){
   const a=await readBase(link,parse,force),dir=link.dir;
@@ -9201,7 +9233,39 @@ async function load(link,parse,force=false){
   return link.last={cards,seen,title,names,clean,receipts,baseline:a.key,baseHash:a.hash,previousSerial:a.serial,
     count:names.filter(n=>!eventAt(a.seen,n)).length,held:names.length-clean.length};
 }
-return {load,readBase,digest,sha};
+async function update(link,parse,build,guard){
+  check(publisher&&typeof link.file.replace==='function'&&typeof link.dir.removeVerified==='function','Open a linked Dropbox deck.');
+  const r=await load(link,parse,true),a=link.base;
+  check(!a.publisher||a.publisher===publisher||/^[0-9a-f-]{36}$/i.test(a.publisher),'Unrecognized publisher. Check the archive version.');
+  guard(r);
+  check(r.cards.length,'An empty deck cannot replace the original.');
+  let hash=a.hash,committed;
+  if(r.count||r.clean.some(n=>!a.receipts?.[n])){
+    const blob=await build(r);
+    const test=await parse(blob,link.name);
+    check(test.publisher===publisher&&test.key===a.key&&sameCards(test.cards,r.cards)&&same(test.seen,r.seen)&&same(test.receipts,r.receipts),'Built deck differs from the merged cards. Original retained.');
+    hash=await digest(blob);
+    check(same(r.names,await J.list(link.dir)),'New updates arrived. Retry Update .apkg.');
+    guard(r);
+    if(link.backup)await link.backup(a.hash);
+    guard(r);
+    committed=await link.file.replace(blob,a.hash);
+  }
+  link.last=null;
+  const verified=await readBase(link,parse,true);
+  check((!committed||link.baseRev===committed)&&verified.hash===hash&&sameCards(verified.cards,r.cards)&&covers(verified.seen,r.seen),'Original did not pass readback. Updates retained.');
+  for(const n of r.clean){
+    guard(r);
+    check(verified.receipts?.[n]===r.receipts[n]&&await sha(await J.read(link.dir,n))===r.receipts[n],'Update changed. Cleanup paused.');
+    const f=await link.file.getFile();
+    check(signature(f)===link.stamp,'Original changed during cleanup. Remaining updates retained.');
+    await link.dir.removeVerified(n,r.receipts[n],hash);
+
+  }
+  const left=await J.list(link.dir);
+  return {written:hash!==a.hash,removed:r.clean.length,left:left.length,held:r.held};
+}
+return {load,readBase,update,digest,sha,publisher};
 })();
 
 globalThis.Dropbox36=(()=>{
@@ -9396,6 +9460,13 @@ globalThis.Dropbox36=(()=>{
      saved=new File([data],name,{lastModified:Date.parse(meta.server_modified)});revision=m.rev;
      Object.defineProperty(saved,'dropboxRevision',{value:revision});return saved;
    }};
+   file.replace=async(blob,expected)=>{
+     active();check(saved&&await Manual34.digest(saved)===expected,'Source changed. Retry.');
+     const rev=revision;
+     check((await metadata()).rev===rev,'Dropbox revision changed. Retry.');
+     const result=await upload({path,mode:{'.tag':'update',update:rev},autorename:false,strict_conflict:true,mute:true},blob);
+     saved=null;check(result.id===id&&result.rev,'Dropbox replacement unconfirmed. Updates retained.');return result.rev;
+   };
    function link(key){
      check(Journal33.keyOK(key),'Invalid deck ID.');
      const folder='/AnkiSync-Changes/'+key;
@@ -9419,6 +9490,12 @@ globalThis.Dropbox36=(()=>{
          try{await upload({path:folder+'/'+n,mode:'add',autorename:false,strict_conflict:true,mute:true},new Blob([text]))}
          catch(e){if(!e.conflict||await (await download(n)).data.text()!==text)throw e}
        }
+     };
+     dir.removeVerified=async(n,expected,hash)=>{
+       check(event(n)&&saved&&await Manual34.digest(saved)===hash,'Original unverified. Keeping changes.');
+       const {meta,data}=await download(n);
+       check(meta.rev&&await Manual34.digest(data)===expected&&(await metadata()).rev===revision,'Dropbox changed. Cleanup stopped.');
+       await call('delete_v2',{path:folder+'/'+n,parent_rev:meta.rev});
      };
      return {path,name,key,dir,file,account,id};
    }
@@ -9576,6 +9653,34 @@ window.F31=(()=>{
     status(a.cards.length+' cards · '+reason+(a.web?' · V32 web changes are separate':''));
   }
   const M=Manual34,native=window.AnkiNative;
+  async function saveRollback(link,hash){
+
+    check(window.shared37||idbDB,'Local backup storage unavailable. Original retained.');
+    const file=await link.file.getFile();
+    const blob=new Blob([await file.arrayBuffer()]);
+    check(await M.digest(blob)===hash,'Original changed while saving recovery copy.');
+    if(window.shared37){link.backupBlob=blob;return}
+    const key='rollback34:'+link.key;
+    await new Promise((resolve,reject)=>{
+      const tx=idbDB.transaction('state','readwrite');
+      tx.oncomplete=resolve;
+      tx.onabort=tx.onerror=()=>reject(Error('Local backup failed. Free space and retry.'));
+      tx.objectStore('state').put(blob,key);
+    });
+    const copy=await rollback(link.key);
+    check(copy&&await M.digest(copy)===hash,'Recovery verification failed. Original retained.');
+  }
+  function rollback(key){
+    return new Promise((resolve,reject)=>{
+      const req=idbDB.transaction('state','readonly').objectStore('state').get('rollback34:'+key);
+      req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+    });
+  }
+  async function downloadRollback(id){
+    const blob=window.shared37?links.get(id)?.backupBlob:await rollback(state()[id].key);
+    check(blob,'No recovery copy saved for this device yet.');
+    return window.AnkiNative.exportApkg(blob,'Before-update-'+Date.now()+'.apkg');
+  }
   async function connect(resume=false){
     const files=await Dropbox36.decks();
     if(resume&&files.length>1){
@@ -9603,7 +9708,7 @@ window.F31=(()=>{
       const previous=links.get(id);
       check(previous.path===item.path&&previous.id===item.id&&previous.account===item.account,'Already linked to a different Dropbox file. Disconnect it first.');
     }
-    const link=opened.link(a.key);
+    const link=opened.link(a.key);link.backup=hash=>saveRollback(link,hash);
     if(state()[id]?.floor){
       initial.floor=state()[id].floor;
       const known=initial.floor;
@@ -9647,6 +9752,30 @@ window.F31=(()=>{
     const floor={hash:base.hash,seen:base.seen,serial:base.serial,revision:base.revision};
     s.floor=floor;link.floor=floor;
     await persist();
+  }
+  async function incorporate(id){
+    const link=links.get(id),d=deck(id);
+    check(link&&d,'Connect the original deck folder first.');
+    check(!studying(),'Return to Decks before updating.');
+    if(!confirm('Update '+link.name+' with available changes and remove only verified update files? Check your latest edits here first.'+(window.shared37?' The backup lasts only for this session.':'')))return;
+    tell(id,'Checking changes…');
+    link.recheck=0;link.last=null;dirty.add(id);await refresh(id);
+    const g=generation;
+    let checked=null;
+    const guard=r=>{check(!studying()&&g===generation&&deck(id)===d&&!state()[id].pending&&J.covers(state()[id].seen,r.seen)&&J.covers(r.seen,state()[id].seen)&&(checked===r||!J.diff(J.fingerprints(r.cards),d.cards).length),'Changes arrived during update. Retry from Decks.');checked=r};
+    tell(id,'Verifying '+link.name+'…');
+    const outcome=await M.update(link,archive,async r=>{
+      const copy={...d,cards:r.cards,sourceFileName:link.name,lastCardId:d.cards[d.lastIndex]?.id||null};
+      const out=await saveAllDecksToFile(id,{buildOnly:true,exportFilename:link.name,manual34:{key:link.key,seen:r.seen,receipts:r.receipts,deck:copy,parent:r.baseHash,previousSerial:link.base.serial}});
+      return out.blob;
+    },guard);
+    cache.delete(id);
+    await rememberFloor(id,link);
+    tell(id,(outcome.written?'Updated ':'No rewrite needed · Verified ')+link.name+' · '+d.cards.length+(d.cards.length===1?' card · ':' cards · ')+outcome.removed+(outcome.removed===1?' update removed':' updates removed')+(outcome.left?' · '+outcome.left+' unverified or new files retained':' · No pending update files')+' · '+syncLabel(link));
+  }
+  function manual(id){
+    if(busy){status('Still checking changes. Try Update again in a moment.');return}
+    active=id;return run(async()=>{try{await incorporate(id)}catch(e){tell(id,e.message,true);throw e}});
   }
   async function refresh(id){
     const link=links.get(id),dir=link?.dir,d=deck(id),s=state()[id];
@@ -9723,12 +9852,14 @@ window.F31=(()=>{
     text.textContent=messages.get(id)||(links.has(id)?'Checking journal…':'Reconnect Dropbox');
     parent.parentElement.before(text);
     if(!links.has(id))return;
-    function action(label,fn){
+    function action(label,fn,main=false){
       const b=document.createElement('button');b.type='button';b.textContent=label;
-      b.className='text-xs text-indigo-300 p-2 underline';
+      b.className=main?'manual34':'text-xs text-indigo-300 p-2 underline';
       b.onclick=fn;
-      parent.appendChild(b);
+      if(main)parent.parentElement.before(b);else parent.appendChild(b);
     }
+    action('Update .apkg',()=>manual(id),true);
+    action('Export pre-update backup',()=>run(()=>downloadRollback(id)));
     action('Refresh from Dropbox',()=>checkArchive(id));
     action('Disconnect',()=>run(async()=>{
       await syncOne(id);
@@ -9739,7 +9870,7 @@ window.F31=(()=>{
   }
   function boot(){
     ready=true;
-    status('Connect Dropbox to share changes. Study here. Use AnkiSync Web to update the original deck.');
+    status('Connect Dropbox to share changes. Update the original deck here after your devices finish syncing.');
     $('logout36').onclick=()=>busy?status('Finishing a check. Please tap Sign out again in a moment.'):run(async()=>{
       if(links.size){
         try{for(const id of links.keys())await syncOne(id)}
