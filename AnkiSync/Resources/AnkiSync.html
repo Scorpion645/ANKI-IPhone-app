@@ -155,7 +155,7 @@
 
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
-  <title>AnkiSync v39.1 — iCloud Drive</title>
+  <title>AnkiSync v39.2 — iCloud Drive</title>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
@@ -1655,7 +1655,7 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
         <span id="ankisyncDisplayedRevision" class="text-xs font-semibold text-slate-400 whitespace-nowrap" aria-label="AnkiSync interface revision"></span>
         <script id="ankisync-display-revision">
                 const revision = document.querySelector('meta[name="ankisync-ui-revision"]').content;
-                document.getElementById('ankisyncDisplayedRevision').textContent = 'v' + revision + '.1' + (window.AnkiNative?' iOS · iCloud':' Web · iCloud');
+                document.getElementById('ankisyncDisplayedRevision').textContent = 'v' + revision + '.2' + (window.AnkiNative?' iOS · iCloud':' Web · iCloud');
               </script>
       </div>
 
@@ -9246,16 +9246,26 @@ async function readBase(link,parse,force=false){
   link.stamp=signature(file);link.recheck=Date.now()+90000;return link.base;
 }
 async function load(link,parse,force=false){
+  // Only reuse immutable events for a normal append on the same archive.
+  const audit=force||!link.recheck||Date.now()>=link.recheck;
+  if(audit){link.eventCache=null;link.last=null}
   const a=await readBase(link,parse,force),dir=link.dir;
   const names=await J.list(dir);
   if(!force&&link.last&&same(names,link.last.names))return link.last;
   const receipts={...a.receipts}, old=[],todo=[],clean=[],seen={...a.seen};
   let cards=a.cards,title=a.title;
-  const records=new Map();
+  const records=new Map(),recent=new Map(),present=new Set(names);
+  const prior=!audit&&link.last?.baseHash===a.hash&&link.last.names.every(n=>present.has(n))?link.eventCache:null;
+  let budget=2*1024*1024;
   for(const n of names){
-    const text=await J.read(dir,n),e=JSON.parse(text);
-    J.validate(e,a.key,n);
-    const hash=await sha(text);
+    let record=prior?.get(n);
+    if(!record){
+      const text=await J.read(dir,n),event=JSON.parse(text);
+      J.validate(event,a.key,n);
+      record={event,hash:await sha(text),size:text.length};
+    }
+    if(record.size<=budget&&recent.size<2048){recent.set(n,record);budget-=record.size}
+    const {event:e,hash}=record;
     if(eventAt(a.seen,n)){
       if(Object.hasOwn(receipts,n))check(receipts[n]===hash,'A previously merged update changed. Files retained.');
       else old.push(n);
@@ -9287,6 +9297,7 @@ async function load(link,parse,force=false){
     if(e.fileRename?.name)title=e.fileRename.name;
   }
   check(same(names,await J.list(dir)),'Folder changed while reading. Retry.');
+  link.eventCache=recent;
   return link.last={cards,seen,title,names,clean,receipts,baseline:a.key,baseHash:a.hash,previousSerial:a.serial,
     count:names.filter(n=>!eventAt(a.seen,n)).length,held:names.length-clean.length};
 }
@@ -9505,7 +9516,7 @@ window.F31=(()=>{
     if(!ready||saving)return;
     generation++;
     for(const id of Object.keys(state()))if(deck(id))dirty.add(id);
-    clearTimeout(timer);timer=setTimeout(all,350);
+    clearTimeout(timer);timer=setTimeout(all,250);
   }
   function first(id){
     appState.selectedCategory='ALL';
@@ -9791,8 +9802,9 @@ window.F31=(()=>{
       if(g!==generation||deck(id)!==d)return;
       return refresh(id);
     }
-    if(J.covers(s.seen,remote.seen))check(!J.diff(s.shadow,remote.cards).length,'Same checkpoint but different cards. Files retained.');
-    if(!J.covers(s.seen,remote.seen)){
+    const current=J.covers(s.seen,remote.seen);
+    if(current)check(!J.diff(s.shadow,remote.cards).length,'Same checkpoint but different cards. Files retained.');
+    if(!current){
       if(studying()){
         if(!J.diff(s.shadow,remote.cards).length){
           s.seen=remote.seen;await persist();
@@ -9879,7 +9891,8 @@ window.F31=(()=>{
     });
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)for(const link of links.values())link.recheck=0;clearTimeout(timer);all()});
     document.addEventListener('visibilitychange',scanNotices);
-    setInterval(scanNotices,2000);
+    window.addEventListener?.('focus',scanNotices);
+    setInterval(scanNotices,1250);
     setInterval(()=>{if(!document.hidden)all()},15000);
   }
   function forget(id){
