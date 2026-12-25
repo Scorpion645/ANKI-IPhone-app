@@ -473,7 +473,11 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
                 guard let self = self else { return }
                 do {
                     let result = try self.readDeck(path: name)
-                    DispatchQueue.main.async { self.transferFile(id: id, name: result.0, data: result.1) }
+                    if let known = obj["knownHash"] as? String, known.count == 64, self.hash(result.1) == known {
+                        DispatchQueue.main.async { self.reply(id, data: ["unchanged": known]) }
+                    } else {
+                        DispatchQueue.main.async { self.transferFile(id: id, name: result.0, data: result.1) }
+                    }
                 } catch {
                     DispatchQueue.main.async { self.reply(id, error: error.localizedDescription) }
                 }
@@ -855,7 +859,12 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
             var names: [String] = []
             NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: dir, options: [], error: &coordinatorError) { url in
                 do {
-                    names = try FileManager.default.contentsOfDirectory(atPath: url.path).filter { item in
+                    names = try FileManager.default.contentsOfDirectory(atPath: url.path).map { item -> String in
+                        if item.hasPrefix(".device-") && item.hasSuffix(".json.icloud") {
+                            return String(item.dropFirst().dropLast(7))
+                        }
+                        return item
+                    }.filter { item in
                     if item.hasPrefix("updating-") || item.hasPrefix(".updating-") && item.hasSuffix(".icloud") { return true }
                     if item.lowercased().hasPrefix("device-") && item.lowercased().hasSuffix(".json") { return true }
                     return (try? self.journalRelativeURL(key: key, name: item)) != nil
@@ -863,6 +872,7 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
                 } catch { names = ["device-list-failed.json"] }
             }
             if let error = coordinatorError { throw error }
+            guard Set(names).count == names.count else { throw NativeError("Waiting for iCloud to finish downloading changes.") }
             return names.sorted()
         }
     }

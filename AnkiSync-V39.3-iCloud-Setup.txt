@@ -1,0 +1,43 @@
+AnkiSync V39.3  •  iCloud Drive
+Windows, Mac, iPhone and iPad
+
+Upgrading from V39, V39.1 or V39.2
+Keep the same working folder and preserve backups. Allow active edits to finish first. Close the old version before opening V39.3. On desktop use the same Chrome or Edge profile and reconnect your existing folder if needed. For iOS use the supplied source to build and install over your existing version. The same local database and shared journal format are used. No new migration or consolidation is needed. Steps for a fresh test folder below are optional for an existing installation.
+
+V39.3 starts checking for outgoing changes after 250 ms of inactivity and checks the folder for incoming change filenames every 1.25 seconds in the foreground. A refresh that occurs during another operation is queued. The 15-second fallback and 7-second manual update safety wait remain. Leave both devices on Decks to test timing. This changes how fast AnkiSync checks files that reach the local folder. It cannot speed up the underlying iCloud transfer.
+
+During normal sync the app can reuse previously checked, immutable update records in memory. Check archive now and Update .apkg both re-read all available update records. Manually changing an existing update file is unsupported. An external same-name change may only be detected on a fresh check. For a timing test, leave both devices on Decks, make a small edit and compare when its file appears on the receiving device with when its card changes. Time before the file arrives is outside the receiving app’s control.
+
+Check the delay
+On a linked deck, open More Tools. Review one card on the sending device and return to Decks. Leave the receiving device on Decks. Once the change appears, expand More Tools again if needed.
+• Created to verified local file measures the interval from creating the update record through checking it locally. It excludes work before record creation.
+• Created to display estimates the age of the newest incoming record when the app refreshes the deck. This includes local writing, transfer, background time, waiting for the app and processing. The two device clocks must agree. This is not a direct measurement of iCloud.
+• Receiving check measures the successful refresh on the receiving app, including any file access during that check. It excludes earlier failed attempts. These readings are temporary. Opening a deck for the first time or receiving only a consolidated archive may give no incoming record time.
+• During study or editing, return to Decks to apply incoming changes. Test one change at a time. Do not press Update .apkg to send a review.
+
+V39.3 replays just the new changes when they follow the history it already checked. It replays the full history on an audit or a concurrent branch. On iOS a fresh file check can now compare the entire file digest before sending any unchanged archive back across the native interface. Download placeholders for individual change files are included in the iOS scan.
+
+Optional fresh setup
+1. Finish syncing all devices in your current version. Back up your original .apkg files, pending changes and any different local copies outside the working folder. Close all older versions. Preserve the previous installation and backups.
+2. Start with ONE compatible AnkiSync .apkg in a fresh folder called Anki-V39.3 under iCloud Drive. On the PC this may be E:\ICLOUD\iCloudDrive\Anki-V39.3. Choose the copy whose progress and most recent edits you verified. A higher card count alone is not proof. Do not mix two copies of the same deck or move unresolved older changes into the test folder. For a standard Anki deck, import it locally and export a single-deck AnkiSync copy first.
+3. Use the same Apple account and same folder on each device. Allow files to download. Keep device date and time automatic. Do not manually rename or replace a connected original. Connect the test folder separately on each device. The app requests no additional paid service. You need enough space on your devices and in iCloud.
+4. Use trusted files only. The interface loads external web libraries for styling, ZIP and database handling. Internet access is needed. The sync code uses the folder you choose. It cannot force the operating system to finish uploading or downloading.
+
+Windows and Mac
+Enable iCloud Drive in iCloud for Windows or on your Mac. Open AnkiSync-V39.3-iCloud.html in desktop Chrome or Edge. Keep the HTML in a stable location. In the full package the launchers and HTML are in Desktop. The launchers are optional.
+Select Connect iCloud folder, choose the Anki-V39.3 folder, grant read/write permission and choose the original. Repeat for other decks. If access expires, reconnect. Open local copy is separate and does not sync. A browser without folder access or a work computer without iCloud Drive can only use local files.
+
+iPhone and iPad
+Use the iOS source ZIP. This requires rebuilding the app. A downloaded HTML file in mobile Safari cannot replace the app's native folder access.
+• Back up the existing project. For a new build use the contents of the extracted ZIP at your project's root. Keep project.yml, AnkiSync and .github/workflows/build-ipa.yml together. Include ALL Swift files, including AnkiStoredUpdateZIP.swift. Do not upload the ZIP itself or any decks. For the existing ANKI-IPhone-app repository with the same workflow you can upload the extracted AnkiSync folder and project.yml at the root. Verify the files have not been nested one level deeper.
+• In GitHub Actions choose Build AnkiSync unsigned IPA → Run workflow. Use only if covered by your free allowance. Download and unzip the successful artifact. Sign and install the IPA using your usual method and existing bundle ID and signing identity. Keep backups before installing. For a local build on Mac use XcodeGen and Xcode, run bash Build-on-Mac.command, select your signing team and devices, and build.
+• Confirm the header says v39.3 iOS · iCloud. Tap Connect iCloud folder. In Files select iCloud Drive → Anki-V39.3 and choose the same original. Reopen on Decks to refresh. The app uses the Files folder picker and requires no custom cloud account or developer container.
+
+How to use the update notice
+Open the same linked deck on two devices and leave both apps in the foreground. Study a previously unstudied card. Return to Decks, let its change file upload, then verify both devices show the same edit. Use Check archive now to re-read the local original. Compare archive codes under More Tools. Equal archive codes cover the saved file only.
+Tap Update .apkg on ONE device and confirm. Keep it visible. The second device should display the deck name and “Update in progress on another device” and disable that deck’s Update button once the notice arrives. V39.3 checks notices about every 1.25 seconds while open. It waits 7 seconds after creating a notice before proceeding. Regular sync checks run about every 15 seconds. These are local checks. iCloud can delay or skip delivery of a short-lived notice, especially while offline or in the background. There is no guaranteed global lock or push notification.
+V39.3 verifies the replacement and removes only verified incorporated change files. New, conflicting or unverified files stay. A successful run removes its own temporary notice. Empty AnkiSync-Changes subfolders may remain. A crashed session's notice expires after 10 minutes. If a notice persists, check every device before retrying. Never delete the entire changes folder.
+Wait for iCloud to settle, refresh the original on both devices and compare the archive codes, latest edits and review counts. If they differ or you see a conflict copy, stop. Preserve all versions and pending files separately before investigating. Avoid simultaneous consolidation even if you see no warning. Desktop keeps a pre-update backup in browser storage under More Tools. iOS makes a recovery copy in the app's private storage. Keep independent backups.
+
+Validation
+The full package contains Node tests. In the extracted root with Node 24, run npm install --no-save jszip@3.10.1, then node test393.cjs and node test393.cjs --ios. Also run node test-native-bridge.cjs iOS/AnkiSync/Resources/AnkiSync.html. These simulate file access and the interface. They cannot verify Apple signing, actual iCloud propagation or physical device operation.

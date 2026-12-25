@@ -32,7 +32,7 @@
     chooseFolder:()=>call('chooseFolder'),
     status:()=>call('status'),
     listFiles:()=>call('listFiles'),
-    readFile:(path)=>call('readFile',{path}),
+    readFile:(path,knownHash='')=>call('readFile',{path,knownHash}),
     renameFile:(deckId,path,newName)=>window.AnkiIndependentMode()?Promise.reject(Error('Independent mode: original filename protected')):call('renameFile',{deckId,path,newName}),
     // The installed native IPA already supports linkFile. Re-linking to the
     // SAME authorized source creates a fresh SHA-256 recovery backup and
@@ -113,14 +113,22 @@
   };
   // Separate, create-only native archive version transport. No original links.
   native.file34=path=>{
-    let cached,stamp;
+    let cached,stamp,known,confirmed;
     return {
-      async getFile(force=false){
+      rememberHash(file,hash){if(file===cached)known=hash},
+      confirmed(file,hash){return !!hash&&file===cached&&confirmed===hash},
+      async getFile(force=false,baseHash){
+        confirmed=null;
         const stat=await call('stat34',{path});
         if(force||!cached||stat!==stamp){
-          const f=await native.readFile(path);
+          const ask=cached&&force&&baseHash&&known===baseHash?known:'';
+          const f=await native.readFile(path,ask);
           if(await call('stat34',{path})!==stat)throw Error('File changed while reading. Retry.');
-          cached=new File([f],f.name,{lastModified:Date.now()});stamp=stat;
+          if(ask&&f?.unchanged===ask&&known===ask&&cached){
+            confirmed=ask;stamp=stat;return cached;
+          }
+          if(!(f instanceof File))throw Error('Unexpected archive response. Retry.');
+          known=null;cached=new File([f],f.name,{lastModified:Date.now()});stamp=stat;
         }
         return cached;
       },
@@ -138,7 +146,7 @@
           await verify?.();
           await call('completeWrite',{transferId});
         }catch(e){await call('abortWrite',{transferId}).catch(()=>{});throw e}
-        finally{cached=null}
+        finally{cached=null;known=null;confirmed=null}
       }
     }
   };
@@ -155,7 +163,7 @@
 
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
-  <title>AnkiSync v39.2 — iCloud Drive</title>
+  <title>AnkiSync v39.3 — iCloud Drive</title>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
@@ -1655,7 +1663,7 @@ body:has(#ankiSimplePublisher button) #ankiSimplePublisher {display:block!import
         <span id="ankisyncDisplayedRevision" class="text-xs font-semibold text-slate-400 whitespace-nowrap" aria-label="AnkiSync interface revision"></span>
         <script id="ankisync-display-revision">
                 const revision = document.querySelector('meta[name="ankisync-ui-revision"]').content;
-                document.getElementById('ankisyncDisplayedRevision').textContent = 'v' + revision + '.2' + (window.AnkiNative?' iOS · iCloud':' Web · iCloud');
+                document.getElementById('ankisyncDisplayedRevision').textContent = 'v' + revision + '.3' + (window.AnkiNative?' iOS · iCloud':' Web · iCloud');
               </script>
       </div>
 
@@ -9077,9 +9085,24 @@ const safe=v=>!['constructor','__proto__','prototype'].includes(String(v));
 const eventPattern=/^device-[a-f0-9]{32}-[0-9]{10}\.json$/;
 const eventName=e=>e.device+'-'+String(e.seq).padStart(10,'0')+'.json';
 const clone=v=>JSON.parse(JSON.stringify(v)),h=v=>core.hash(v),undef=h(undefined),has=(o,k)=>Object.hasOwn(o,k);
+// Reuse only exact immutable strings. Mutable values always get a new digest.
+const mediaHashes=new Map();
+let heldChars=0;
+function fieldHash(id,k,v){
+  if(typeof v!=='string'||v.length<4096||v.length>16777216)return h(v);
+  const key=JSON.stringify([String(id),k]),prev=mediaHashes.get(key);
+  if(prev?.v===v)return prev.hash;
+  if(prev){heldChars-=prev.v.length;mediaHashes.delete(key)}
+  const hash=h(v);
+  while(heldChars+v.length>16777216||mediaHashes.size>=512){
+    const first=mediaHashes.keys().next().value;
+    heldChars-=mediaHashes.get(first).v.length;mediaHashes.delete(first);
+  }
+  heldChars+=v.length;mediaHashes.set(key,{v,hash});return hash;
+}
 function fingerprints(cards){
   const map={};for(const c of cards){
-    const fields={};for(const [k,v] of Object.entries(c))if(k!=='id')fields[k]=h(v);
+    const fields={};for(const [k,v] of Object.entries(c))if(k!=='id')fields[k]=fieldHash(c.id,k,v);
     fields.__card__=h(c);map[String(c.id)]=fields;
   }return map;
 }
@@ -9094,7 +9117,7 @@ function diff(old,cards){
     if(!base){patches.push({id,field:'__card__',before:undef,value:clone(card)});continue;}
     const keys=new Set([...Object.keys(base),...Object.keys(card)]);keys.delete('id');keys.delete('__card__');
     for(const field of keys){
-      const actual=has(card,field)?h(card[field]):undef;
+      const actual=has(card,field)?fieldHash(id,field,card[field]):undef;
       const previous=has(base,field)?base[field]:undef;
       if(actual!==previous){
         const patch={id,field,before:previous};
@@ -9227,9 +9250,13 @@ const signature=f=>[f.size,f.lastModified].join('/');
 const eventAt=(seen,n)=>(seen[n.slice(0,39)]||0)>=Number(n.slice(40,50));
 async function readBase(link,parse,force=false){
   force=force||!link.recheck||Date.now()>=link.recheck;
-  const file=await link.file.getFile(force);
+  const file=await link.file.getFile(force,link.base?.hash);
+  if(force&&link.file.confirmed?.(file,link.base?.hash)&&link.base){
+    link.stamp=signature(file);link.recheck=Date.now()+90000;return link.base;
+  }
   if(!force&&link.base&&signature(file)===link.stamp&&file.lastModified)return link.base;
   const hash=await digest(file);
+  link.file.rememberHash?.(file,hash);
   if(hash!==link.base?.hash){
     const a=await parse(file,link.name);
     check(!a.web,'V32 archive has separate history. Export its latest deck before connecting.');
@@ -9272,6 +9299,16 @@ async function load(link,parse,force=false){
     }else todo.push(n);
     records.set(n,e);receipts[n]=hash;clean.push(n);
   }
+  // A causally later suffix can only run after the already validated history.
+  // A concurrent fork, replacement, old or removed record requires full replay.
+  if(prior&&link.last.names.length){
+    const before=link.last,existing=new Set(before.names);
+    const fresh=names.filter(n=>!existing.has(n));
+    if(fresh.length&&before.names.every(n=>eventAt(a.seen,n)||before.receipts[n]===receipts[n])&&fresh.every(n=>!eventAt(before.seen,n)&&covers(records.get(n).afterSeen,before.seen))){
+      cards=before.cards;title=before.title;Object.assign(seen,before.seen);
+      todo.length=0;todo.push(...fresh);
+    }
+  }
   // V25 did not store per-event digests. Prove its historical chain against
   // the archived card snapshot before making any such change eligible for deletion.
   if(old.length){
@@ -9297,6 +9334,13 @@ async function load(link,parse,force=false){
     if(e.fileRename?.name)title=e.fileRename.name;
   }
   check(same(names,await J.list(dir)),'Folder changed while reading. Retry.');
+  const arrivals=new Map();
+  for(const n of names){
+    const e=records.get(n);
+    if(!eventAt(a.seen,n)&&(!arrivals.has(e.device)||arrivals.get(e.device).seq<e.seq))
+      arrivals.set(e.device,{seq:e.seq,created:Date.parse(e.createdAt)});
+  }
+  link.arrivals=arrivals;
   link.eventCache=recent;
   return link.last={cards,seen,title,names,clean,receipts,baseline:a.key,baseHash:a.hash,previousSerial:a.serial,
     count:names.filter(n=>!eventAt(a.seen,n)).length,held:names.length-clean.length};
@@ -9433,7 +9477,7 @@ window.F31=(()=>{
   let scanning=false,queued=false;
   async function scanNotices(){
     if(scanning||document.hidden)return;
-    scanning=true;let wake=false;
+    scanning=true;let wake=false;const touched=new Set();
     try{
       for(const [id,link] of links){
         if(ours.has(id))continue;
@@ -9445,19 +9489,20 @@ window.F31=(()=>{
           if(files.length)notices.set(id,'Update in progress on another device. Wait before updating this deck.');
           else {
             notices.delete(id);
-            if(!link.last&&events.length)wake=true;
+            if(!link.last&&events.length){wake=true;touched.add(id)}
             if(link.last&&JSON.stringify(events.sort())!==JSON.stringify(link.last.names)){
               const names=new Set(events);
               if(link.last.names.some(n=>!names.has(n)))link.recheck=0;
+              touched.add(id);
               wake=true;
             }
           }
         }catch{notices.set(id,'Unable to check update status. Reconnect your iCloud folder.')}
-        if(old&&!notices.has(id)){link.last=null;link.recheck=0;dirty.add(id);wake=true}
+        if(old&&!notices.has(id)){link.last=null;link.recheck=0;dirty.add(id);touched.add(id);wake=true}
       }
       showNotice();
     }finally{scanning=false}
-    if(wake&&!document.hidden)await all();
+    if(wake&&!document.hidden)await all(touched);
   }
 
   function status(text,error=false){
@@ -9761,6 +9806,11 @@ window.F31=(()=>{
     if(busy){status('Still checking changes. Try Update again in a moment.');return}
     active=id;return run(async()=>{try{await incorporate(id)}catch(e){tell(id,e.message,true);throw e}});
   }
+  function elapsed(ms){return (ms/1000).toFixed(1)+' s'}
+  function timing(id,link,text){
+    link.timing=text;
+    const el=$('timing-'+id);if(el)el.textContent=text;
+  }
   async function refresh(id){
     const link=links.get(id),dir=link?.dir,d=deck(id),s=state()[id];
     if(!dir||!d||!s)return;
@@ -9768,7 +9818,7 @@ window.F31=(()=>{
       notices.set(id,'Update in progress on another device. Please wait.');showNotice();
       throw Error('Update in progress on another device. Changes will retry.');
     }
-    const g=generation,prior=cache.get(id);
+    const started=Date.now(),g=generation,prior=cache.get(id);
     link.floor=s.floor;
     let remote=await M.load(link,archive);
     check(s.baseline===remote.baseline&&J.covers(remote.seen,s.seen),'Journal incomplete or replaced. No changes written.');
@@ -9790,6 +9840,8 @@ window.F31=(()=>{
         remote=await M.load(link,archive);cache.set(id,remote);
       }
       check((remote.seen[s.device]||0)>=p.seq,'Waiting for written event.');
+      const took=Date.now()-Date.parse(p.createdAt);
+      if(took>=0)timing(id,link,'Last local change · Created to verified local file '+elapsed(took));
       s.shadow=s.pendingShadow;delete s.pendingShadow;delete s.pending;
       dirty.add(id);await persist();
       if(g!==generation||deck(id)!==d)return;
@@ -9813,11 +9865,16 @@ window.F31=(()=>{
         }else tell(id,'Updates waiting · Return to Decks');
         return;
       }
+      const incoming=Array.from(link.arrivals||[]).filter(([device,e])=>device!==s.device&&e.seq>(s.seen[device]||0)&&Number.isFinite(e.created)).map(([,e])=>e.created);
       const cursor=d.cards[d.lastIndex]?.id;
       d.cards=structuredClone(remote.cards);d.lastIndex=Math.max(0,d.cards.findIndex(c=>c.id===cursor));
       if(remote.title)d.name=remote.title;
       s.shadow=J.fingerprints(remote.cards);s.seen=remote.seen;
       await persist();renderDecks();refreshAnkiImportDeckOptions();
+      if(incoming.length){
+        const now=Date.now(),age=now-Math.max(...incoming);
+        timing(id,link,'Latest incoming change · '+(age>=0?'Created to display ≈ '+elapsed(age):'Device clocks differ')+' · Receiving check '+elapsed(now-started));
+      }
     }
     if(g===generation)dirty.delete(id);
     reportProgress(id,d,remote,link);
@@ -9829,12 +9886,12 @@ window.F31=(()=>{
     try{await refresh(id)}
     catch(e){tell(id,e.message,true);throw e}
   }
-  function all(){
+  function all(targets){
     if(!ready||!links.size)return;
     if(busy){queued=true;return}
     return run(async()=>{
       const errors=[];
-      for(const id of links.keys())try{await syncOne(id)}catch(e){errors.push(e.message)}
+      for(const id of targets instanceof Set?targets:links.keys())try{await syncOne(id)}catch(e){errors.push(e.message)}
       if(errors.length)throw Error(errors.join(' '));
     });
   }
@@ -9845,6 +9902,9 @@ window.F31=(()=>{
     text.textContent=messages.get(id)||(links.has(id)?'Checking journal…':'Reconnect Anki folder');
     parent.parentElement.before(text);
     if(links.has(id)){
+      const details=document.createElement('div');details.id='timing-'+id;
+      details.className='text-xs text-slate-400 py-2';details.textContent=links.get(id)?.timing||'';
+      parent.appendChild(details);
       const button=document.createElement('button');button.className='manual34';button.textContent='Update .apkg';
       button.id='update39-'+id;button.disabled=ours.has(id)||notices.has(id);button.onclick=()=>manual(id);parent.parentElement.before(button);
       for(const compare of [false,true]){
