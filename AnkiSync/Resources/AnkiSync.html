@@ -8,7 +8,7 @@ window.shared37=true;window.prefix37='AS37-volatile';
 window.storage37={getItem:()=>null,setItem(){},removeItem(){}};
 addEventListener('pageshow',event=>{if(event.persisted)location.reload()});
 </script>
-<meta name="ankisync-ui-revision" content="40.1"><meta name="theme-color" content="#10182c">
+<meta name="ankisync-ui-revision" content="40.2"><meta name="theme-color" content="#10182c">
 <script>window.AnkiIndependentMode=()=>true;</script>
 <script id="ankisync-ios-native-file-bridge">
 /* Native-only extension. It does not modify card formatting or review logic. */
@@ -69,7 +69,7 @@ addEventListener('pageshow',event=>{if(event.persisted)location.reload()});
 
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
-  <title>AnkiSync v40.1 — Dropbox</title>
+  <title>AnkiSync v40.2 — Dropbox</title>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
@@ -1571,7 +1571,7 @@ root.ankiCompactCheck=()=>{
 </style>
 <div id="gate37" role="dialog" aria-label="AnkiSync access" aria-modal="true"><section>
 <svg width="46" height="46" viewBox="0 0 46 46"><rect width="46" height="46" rx="14" fill="#7359ea"/><path d="M9 17 23 10 37 17 23 24Z" fill="white"/><path d="m10 23 13 7 13-7M10 29l13 7 13-7" fill="none" stroke="white" stroke-width="3" stroke-linejoin="round"/></svg>
-<h1>AnkiSync <small>V40.1 · Dropbox</small></h1>
+<h1>AnkiSync <small>V40.2 · Dropbox</small></h1>
 <p>Study across devices. Return to Decks after studying or editing to update the original automatically.</p>
 <label><input type="checkbox" id="personal37"> Remember me on this personal device</label>
 <small id="privacy37">Shared computer · Decks stay in memory for this tab. Sign out when finished.</small>
@@ -4782,9 +4782,9 @@ function promptCreateDeck() {
     }
 
     function ankiSearchPlainText(html) {
-      const temp = document.createElement('div');
-      temp.innerHTML = String(html || '');
-      return (temp.textContent || '').replace(/\{\{c\d+::/gi, ' ')
+      const temp = document.createElement('template');
+      temp.innerHTML = String(html || '').replace(/<img\b[^>]*>/gi, ' ');
+      return (temp.content.textContent || '').replace(/\{\{c\d+::/gi, ' ')
         .replace(/::/g, ' ').replace(/\}\}/g, ' ').replace(/\s+/g, ' ').trim();
     }
 
@@ -5278,9 +5278,7 @@ async function startStudy(deckId, practiceAll = false) {
 
         let displayLabel = card.title ? card.title : '';
         if (!displayLabel) {
-          const tempDiv = document.createElement('div');
-          tempDiv.innerHTML = card.front;
-          const cleanText = tempDiv.textContent || tempDiv.innerText || 'Card ' + (index + 1);
+          const cleanText = ankiSearchPlainText(card.front) || 'Card ' + (index + 1);
           displayLabel = cleanText.substring(0, 24);
         }
 
@@ -6330,8 +6328,6 @@ function openAddCardModal() {
       const card = appState.studyQueue[appState.studyIndex];
       const studyCard = document.getElementById('studyCard');
       if (!card || !studyCard || studyCard.classList.contains('card-flipped')) return false;
-      const parsed = document.createElement('div');
-      parsed.innerHTML = card.front || '';
       const total = getClozeNumbers(card.front || '').length;
       if (clozeRevealCount >= total) return false;
       clozeRevealCount++;
@@ -9856,7 +9852,7 @@ window.F31=(()=>{
 
     check(window.shared37||idbDB,'Local backup storage unavailable. Original retained.');
     const file=await link.file.getFile();
-    const blob=new Blob([await file.arrayBuffer()]);
+    const blob=file.slice(0,file.size,file.type);
     check(await M.digest(blob)===hash,'Original changed while saving recovery copy.');
     if(window.shared37){link.backupBlob=blob;return}
     const key='rollback34:'+link.key;
@@ -10052,7 +10048,7 @@ window.F31=(()=>{
   async function finishSession(id){
     await syncOne(id);
     const link=links.get(id),s=state()[id];
-    if(!link||!s?.autoMerge||studying()||s.pending||dirty.has(id)||Date.now()<(link.retryAt||0))return;
+    if(document.hidden||!link||!s?.autoMerge||studying()||s.pending||dirty.has(id)||Date.now()<(link.retryAt||0))return;
     try{await incorporate(id,true)}
     catch(e){
       link.retryAt=Date.now()+30000;
@@ -10115,7 +10111,7 @@ window.F31=(()=>{
       if(window.shared37&&Object.keys(appState.decks).some(id=>!links.has(id)&&appState.decks[id]?.cards?.length)&&!confirm('Local or disconnected decks will disappear. Sign out anyway?'))return;
       await Dropbox36.logout();
       ready=false;links.clear();cache.clear();messages.clear();
-      document.body.replaceChildren();location.reload();
+      location.reload();
     });
     $('open31').onclick=()=>$('files31').click();
     $('files31').onchange=e=>{
@@ -10124,7 +10120,7 @@ window.F31=(()=>{
     };
 
     $('folder31').onclick=()=>run(()=>connect());
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden)for(const link of links.values())link.recheck=0;clearTimeout(timer);all()});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)return;for(const link of links.values())link.recheck=0;clearTimeout(timer);all()});
     let live=false;
     const report=msg=>{live=msg==='Watching Dropbox';$('signal37').textContent=(window.shared37?'Shared · ':'Personal · ')+msg};
     if(Dropbox36.connected()){
