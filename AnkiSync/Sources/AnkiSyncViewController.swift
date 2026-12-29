@@ -42,15 +42,106 @@ final class AnkiSyncViewController: UIViewController, WKScriptMessageHandler,
             webView.topAnchor.constraint(equalTo: isIPhone ? view.topAnchor : view.safeAreaLayoutGuide.topAnchor),
             webView.bottomAnchor.constraint(equalTo: isIPhone ? view.bottomAnchor : view.safeAreaLayoutGuide.bottomAnchor)
         ])
-        // Keep the HTML at one persistent URL across updates. Do not change
-        // WKWebView's file origin every time the IPA receives a newer UI.
+        recoveryPanel.axis = .vertical
+        recoveryPanel.spacing = 14
+        recoveryPanel.alignment = .center
+        recoveryPanel.backgroundColor = view.backgroundColor
+        recoveryPanel.layer.cornerRadius = 16
+        recoveryPanel.isLayoutMarginsRelativeArrangement = true
+        recoveryPanel.directionalLayoutMargins = .init(top: 18, leading: 16, bottom: 18, trailing: 16)
+        recoveryPanel.translatesAutoresizingMaskIntoConstraints = false
+        recoveryLabel.textColor = .white
+        recoveryLabel.numberOfLines = 0
+        recoveryLabel.textAlignment = .center
+        retryButton.setTitle("Reopen AnkiSync", for: .normal)
+        retryButton.setTitleColor(.white, for: .normal)
+        retryButton.addTarget(self, action: #selector(retryInterface), for: .touchUpInside)
+        recoveryPanel.addArrangedSubview(recoveryLabel)
+        recoveryPanel.addArrangedSubview(retryButton)
+        view.addSubview(recoveryPanel)
+        NSLayoutConstraint.activate([
+            recoveryPanel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            recoveryPanel.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
+            recoveryPanel.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, multiplier: 0.86)
+        ])
+        NotificationCenter.default.addObserver(self, selector: #selector(resumeInterface),
+            name: UIApplication.didBecomeActiveNotification, object: nil)
+        loadInterface()
+    }
+
+    private let recoveryPanel = UIStackView()
+    private let recoveryLabel = UILabel()
+    private let retryButton = UIButton(type: .system)
+    private var loading: WKNavigation?
+    private var needsRecovery = false
+    private var lastRecovery: TimeInterval = -1000
+    private var timeout: DispatchWorkItem?
+
+    private func showRecovery(_ message: String, retry: Bool = true) {
+        timeout?.cancel()
+        recoveryLabel.text = message
+        retryButton.isHidden = !retry
+        recoveryPanel.isHidden = false
+    }
+
+    private func loadInterface() {
+        needsRecovery = false
+        showRecovery("Opening AnkiSync…", retry: false)
+        loading = nil
+        webView.stopLoading()
         do {
             let path = try runtimeHTMLURL()
             try bundledHTML().write(to: path, options: .atomic)
-            webView.loadFileURL(path, allowingReadAccessTo: path.deletingLastPathComponent())
+            loading = webView.loadFileURL(path, allowingReadAccessTo: path.deletingLastPathComponent())
+            let wait = DispatchWorkItem { [weak self] in
+                guard let self = self, !self.recoveryPanel.isHidden else { return }
+                self.showRecovery("The screen is taking longer than expected. Check your connection or reopen the app.")
+            }
+            timeout = wait
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: wait)
         } catch {
-            showError(error.localizedDescription)
+            showRecovery("Unable to open AnkiSync. Please retry.")
         }
+    }
+
+    @objc private func retryInterface() {
+        lastRecovery = ProcessInfo.processInfo.systemUptime
+        loadInterface()
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        loading = nil
+        pendingExports.removeAll()
+        needsRecovery = true
+        showRecovery("The study screen stopped. Reopening…", retry: false)
+        resumeInterface()
+    }
+
+    @objc private func resumeInterface() {
+        guard needsRecovery, UIApplication.shared.applicationState == .active else { return }
+        needsRecovery = false
+        if ProcessInfo.processInfo.systemUptime - lastRecovery < 60 {
+            showRecovery("The study screen stopped again. Reopen when ready. Check your most recent changes.")
+            return
+        }
+        retryInterface()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard let current = loading, current === navigation else { return }
+        timeout?.cancel()
+        loading = nil
+        recoveryPanel.isHidden = true
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard let current = loading, current === navigation else { return }
+        loading = nil
+        showRecovery("AnkiSync could not load. Check your connection and reopen.")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        self.webView(webView, didFail: navigation, withError: error)
     }
     private var oauth37: ASWebAuthenticationSession?
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
