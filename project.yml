@@ -14,8 +14,6 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "16.0"
-    info:
-      path: AnkiSync/Info.plist
     sources:
       - path: AnkiSync/Sources
       - path: AnkiSync/Resources/AnkiSync.html
@@ -24,6 +22,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.ankisync.personal.reader
         GENERATE_INFOPLIST_FILE: "NO"
+        INFOPLIST_FILE: AnkiSync/Info.plist
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: "NO"
     scheme:
       testTargets: []
